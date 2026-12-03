@@ -1,0 +1,22 @@
+name: TdR 2.1.4 — restore exact editorial archive
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/mn-tdr214-restore-editorial.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mn-tdr214-restore-editorial
+  cancel-in-progress: false
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MN_PRIVATE_READ_TOKEN: ${{ secrets.MN_PRIVATE_READ_TOKEN }}
+      MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore and verify archive in private repository only
+        run: python3 src/mn_public_acquisition/tdr214_restore_editorial_archive.py
