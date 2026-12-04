@@ -35,7 +35,7 @@ def file(path,ref,pin=None):
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 
 
-OUT=ROOT+"editions/20261128/reconstructions/20261204/data/supplement/"
+OUT=ROOT+"editions/20261128/reconstructions/20261204/data/supplement-r2/"
 def pack(x):return (json.dumps(x,ensure_ascii=False,indent=2)+"\n").encode()
 def get(url):
     q=urllib.request.Request(url,headers={"User-Agent":"MobilidadeNorte-TdR214/1.0","Accept":"application/json"})
@@ -56,8 +56,8 @@ def rows(j):
 rec={"run_id":os.environ.get("GITHUB_RUN_ID"),"sources":{},"scope":"F02 employment and F10 Portugal; preserve native responses and compare original labels; no silent replacement"};outputs={}
 geos=["PT111","PT112","PT119","PT11A","PT11B","PT11C","PT11D","PT11E","PT11"]
 try:
-    u="https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/nama_10r_3empers?"+urllib.parse.urlencode([("lang","EN"),("nace_r2","B-E"),("unit","THS_PER"),("time","2023")]+[("geo",g) for g in geos]);raw=get(u);j=json.loads(raw);rr=rows(j);outputs["F02-employment-native.json"]=raw
-    vals={r["geo"]:r["value"] for r in rr if r["geo"] in geos and r.get("nace_r2")=="B-E" and r.get("unit")=="THS_PER" and r.get("time")=="2023"};assert len(vals)==9
+    u="https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/nama_10r_3empers?"+urllib.parse.urlencode([("lang","EN"),("nace_r2","B-E"),("wstatus","EMP"),("time","2023")]+[("geo",g) for g in geos]);raw=get(u);j=json.loads(raw);rr=rows(j);outputs["F02-employment-native.json"]=raw
+    vals={r["geo"]:r["value"] for r in rr if r["geo"] in geos and r.get("nace_r2")=="B-E" and r.get("wstatus")=="EMP" and "thousand" in j["dimension"]["unit"]["category"]["label"].get(r.get("unit"),"").lower() and r.get("time")=="2023"};assert len(vals)==9
     expected={"PT11A":175.0,"PT119":77.1,"PT112":53.1,"PT11C":59.4,"PT111":24.3,"PT11D":7.7,"PT11E":3.7,"PT11B":3.4}
     match=all(abs(vals[k]-v)<.051 for k,v in expected.items())
     rec["sources"]["F02"]={"status":"MATCH_DISPLAYED" if match else "DIFFERENT_VINTAGE","url":u,"sha256":sha(raw),"values":vals,"rows":rr,"original_display":expected}
