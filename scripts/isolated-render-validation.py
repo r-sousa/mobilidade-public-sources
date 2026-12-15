@@ -1,5 +1,6 @@
 """Read a bounded rendering request, render SVG offline, and write to private staging."""
 from base64 import b64decode, b64encode
+from collections import defaultdict
 from decimal import Decimal
 from hashlib import sha256
 from html import escape
@@ -138,19 +139,51 @@ def render():
                "python": platform.python_version()}
     (STAGING / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 
+def audit_public_indicator():
+    url = "https://www.ine.pt/ine/json_indicador/pindica.jsp?lang=PT&op=2&varcd=0012883"
+    request = urllib.request.Request(url, headers={"User-Agent": "Statistical reproducibility check/1.0"})
+    with urllib.request.urlopen(request, timeout=40) as response:
+        raw = response.read(64 * 1024 * 1024 + 1)
+    if len(raw) > 64 * 1024 * 1024:
+        raise ValueError("Source response exceeds limit")
+    rows = json.loads(raw)[0]["Dados"]["2021"]
+    duration_codes = {"Até 15 minutos": 0, "16 - 30 minutos": 1,
+                      "31 - 60 minutos": 2, "61 - 90 minutos": 3, "Mais de 90 minutos": 4}
+    groups = defaultdict(lambda: defaultdict(lambda: [0] * len(duration_codes)))
+    for row in rows:
+        duration = duration_codes.get(row["dim_5_t"])
+        code = str(row["geocod"])
+        if duration is not None and row["dim_4_t"] == "Total" and re.fullmatch(r"\d{4}", code):
+            value = row.get("valor")
+            if value not in (None, "", "x", "X", "..", "..."):
+                groups[code][row["dim_3_t"]][duration] += int(value)
+    if len(groups) < 280:
+        raise ValueError("Municipal groups missing from source")
+    payload = {"response_sha256": sha256(raw).hexdigest(), "run_id": os.environ.get("GITHUB_RUN_ID"),
+               "workflow_commit": os.environ.get("GITHUB_SHA"), "municipalities": groups}
+    STAGING.mkdir(mode=0o700, exist_ok=True)
+    (STAGING / "audit.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
 def write_result():
-    token = get_connection("BRIDGE_SINK")
     receipt = json.loads((STAGING / "receipt.json").read_bytes())
     folder = receipt["purpose"]
-    destination = api(token, "/git/ref/heads/" + BRANCH)["object"]["sha"]
-    head = destination if folder == "sink-canary" else (STAGING / "parent").read_text()
-    if destination != head:
-        raise ValueError("Changed destination ref")
-    current = api(token, "/git/commits/" + head)
     if folder not in ("canary", "sink-canary", "figure"):
         raise ValueError("Invalid destination")
+    parent = None if folder == "sink-canary" else (STAGING / "parent").read_text()
+    write_files(folder, ("figure.svg", "receipt.json"), parent)
+
+def write_audit():
+    write_files("independent-source-check", ("audit.json",), None)
+
+def write_files(folder, names, expected_parent):
+    token = get_connection("BRIDGE_SINK")
+    destination = api(token, "/git/ref/heads/" + BRANCH)["object"]["sha"]
+    if expected_parent is not None and destination != expected_parent:
+        raise ValueError("Changed destination ref")
+    head = destination
+    current = api(token, "/git/commits/" + head)
     entries = []
-    for name in ("figure.svg", "receipt.json"):
+    for name in names:
         blob = api(token, "/git/blobs", {"content": b64encode((STAGING / name).read_bytes()).decode(),
                                          "encoding": "base64"})
         entries.append({"path": f"{ROOT}/{folder}/{name}", "mode": "100644", "type": "blob", "sha": blob["sha"]})
@@ -164,7 +197,8 @@ def write_result():
 def main():
     step = sys.argv[1]
     try:
-        {"read": read_request, "render": render, "write": write_result, "fallback": fallback_request}[step]()
+        {"read": read_request, "render": render, "write": write_result, "fallback": fallback_request,
+         "audit": audit_public_indicator, "write-audit": write_audit}[step]()
     except MissingCredential:
         print("Validation step failed: credential unavailable.")
         return 1

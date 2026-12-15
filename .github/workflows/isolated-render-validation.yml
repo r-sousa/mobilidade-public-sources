@@ -34,6 +34,15 @@ jobs:
         env:
           BRIDGE_SINK: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
         run: python3 "$RUNNER_TEMP/bridge.py" write
+      - name: Inspect source dimensions at the public statistics provider
+        id: audit_public
+        continue-on-error: true
+        run: timeout 70 python3 "$RUNNER_TEMP/bridge.py" audit
+      - name: Deliver the independent check privately
+        if: steps.audit_public.outcome == 'success'
+        env:
+          BRIDGE_SINK: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python3 "$RUNNER_TEMP/bridge.py" write-audit
 
       - name: Check that the read path passed
         if: steps.read_source.outcome == 'failure'
