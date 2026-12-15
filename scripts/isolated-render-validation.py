@@ -9,12 +9,15 @@ from pathlib import Path
 import platform
 import re
 import sys
-import urllib.parse
 import urllib.request
+from urllib.error import HTTPError, URLError
 
 BRANCH = "compute-render-validation-20261215"
 ROOT = ".compute-validation"
 STAGING = Path(os.environ.get("RUNNER_TEMP", ".")) / "isolated-render"
+
+class MissingCredential(Exception):
+    pass
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
@@ -22,7 +25,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def api(token, endpoint="", body=None, method=None):
     if not token:
-        raise ValueError("Missing connection")
+        raise MissingCredential
     repository = os.environ.get("GITHUB_REPOSITORY_OWNER", "") + "/EU-transp-weekly"
     if not re.fullmatch(r"[a-zA-Z0-9-]+/EU-transp-weekly", repository):
         raise ValueError("Invalid owner")
@@ -38,7 +41,7 @@ def api(token, endpoint="", body=None, method=None):
         return json.load(response)
 
 def get_connection(variable):
-    token = os.environ[variable]
+    token = os.environ.get(variable, "")
     if os.environ.get("GITHUB_REF_NAME") != BRANCH or not api(token)["private"]:
         raise ValueError("Bad ref or destination")
     return token
@@ -57,6 +60,19 @@ def read_request():
     STAGING.mkdir(mode=0o700, exist_ok=True)
     (STAGING / "request.json").write_bytes(raw)
     (STAGING / "parent").write_text(head, encoding="utf-8")
+
+def fallback_request():
+    STAGING.mkdir(mode=0o700, exist_ok=True)
+    (STAGING / "parent").write_text("", encoding="utf-8")
+    request = {
+        "object": "sink-canary", "status": "Synthetic delivery test",
+        "title": "Synthetic paired markers", "subtitle": "Two synthetic rows",
+        "first_label": "Upper threshold", "second_label": "Higher threshold",
+        "rows": [{"label": "Synthetic A", "long": "14", "very_long": "3"},
+                 {"label": "Synthetic B", "long": "11", "very_long": "4"}],
+        "footer": ["Synthetic fixture for an independent delivery check."],
+    }
+    (STAGING / "request.json").write_text(json.dumps(request), encoding="utf-8")
 
 def svg_chart(request):
     rows = request["rows"]
@@ -124,13 +140,14 @@ def render():
 
 def write_result():
     token = get_connection("BRIDGE_SINK")
-    head = (STAGING / "parent").read_text()
-    if api(token, "/git/ref/heads/" + BRANCH)["object"]["sha"] != head:
-        raise ValueError("Changed destination ref")
-    current = api(token, "/git/commits/" + head)
     receipt = json.loads((STAGING / "receipt.json").read_bytes())
     folder = receipt["purpose"]
-    if folder not in ("canary", "figure"):
+    destination = api(token, "/git/ref/heads/" + BRANCH)["object"]["sha"]
+    head = destination if folder == "sink-canary" else (STAGING / "parent").read_text()
+    if destination != head:
+        raise ValueError("Changed destination ref")
+    current = api(token, "/git/commits/" + head)
+    if folder not in ("canary", "sink-canary", "figure"):
         raise ValueError("Invalid destination")
     entries = []
     for name in ("figure.svg", "receipt.json"):
@@ -147,9 +164,18 @@ def write_result():
 def main():
     step = sys.argv[1]
     try:
-        {"read": read_request, "render": render, "write": write_result}[step]()
+        {"read": read_request, "render": render, "write": write_result, "fallback": fallback_request}[step]()
+    except MissingCredential:
+        print("Validation step failed: credential unavailable.")
+        return 1
+    except HTTPError as exc:
+        print(f"Validation step failed: HTTP {exc.code}.")
+        return 1
+    except URLError:
+        print("Validation step failed: endpoint not reachable.")
+        return 1
     except Exception:
-        print("Validation step failed.")
+        print("Validation step failed: local integrity assertion.")
         return 1
     print("Validation step passed.")
     return 0
