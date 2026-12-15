@@ -1,0 +1,33 @@
+name: Isolated Python rendering validation
+on:
+  push:
+    branches:
+      - compute-render-validation-20261215
+    paths:
+      - .github/workflows/isolated-render-validation.yml
+permissions: {}
+concurrency:
+  group: isolated-render-validation
+  cancel-in-progress: false
+jobs:
+  render:
+    if: github.repository == 'r-sousa/mobilidade-public-sources'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      RENDER_STAGING: ${{ runner.temp }}/isolated-render
+    steps:
+      - name: Materialize reviewed code at the workflow commit
+        run: |
+          set -eu
+          curl --silent --fail --max-time 30 --output "$RUNNER_TEMP/bridge.py" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/isolated-render-validation.py"
+      - name: Read through the private source connection
+        env:
+          BRIDGE_READ: ${{ secrets.MN_PRIVATE_READ_TOKEN }}
+        run: python3 "$RUNNER_TEMP/bridge.py" read
+      - name: Render offline
+        run: python3 "$RUNNER_TEMP/bridge.py" render
+      - name: Deliver through the private sink connection
+        env:
+          BRIDGE_SINK: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python3 "$RUNNER_TEMP/bridge.py" write
