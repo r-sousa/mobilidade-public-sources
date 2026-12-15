@@ -14,8 +14,6 @@ jobs:
     if: github.repository == 'r-sousa/mobilidade-public-sources'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    env:
-      RENDER_STAGING: ${{ runner.temp }}/isolated-render
     steps:
       - name: Materialize reviewed code at the workflow commit
         run: |

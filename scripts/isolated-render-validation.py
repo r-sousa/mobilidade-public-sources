@@ -14,7 +14,7 @@ import urllib.request
 
 BRANCH = "compute-render-validation-20261215"
 ROOT = ".compute-validation"
-STAGING = Path(os.environ.get("RENDER_STAGING", ".compute-stage"))
+STAGING = Path(os.environ.get("RUNNER_TEMP", ".")) / "isolated-render"
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
