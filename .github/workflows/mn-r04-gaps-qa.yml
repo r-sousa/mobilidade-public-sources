@@ -1,0 +1,38 @@
+name: MN R04 gaps targeted QA private sink
+on:
+  push:
+    branches:
+      - mn-r04-gaps-qa-20261217
+    paths:
+      - '.github/workflows/mn-r04-gaps-qa.yml'
+permissions:
+  contents: read
+concurrency:
+  group: mn-r04-gaps-private-sink
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check --quiet requests pymupdf shapely
+      - name: Run pinned private QA script without public output
+        env:
+          MN_PRIVATE_READ_TOKEN: ${{ secrets.MN_PRIVATE_READ_TOKEN }}
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+          MN_PRIVATE_BASE: 8d072b51d472abc7109243bf396cb6e30cd89b92
+        shell: bash
+        run: |
+          set -euo pipefail
+          token="${MN_PRIVATE_READ_TOKEN:-$MN_PRIVATE_SINK_TOKEN}"
+          curl --silent --show-error --fail --retry 2 --max-time 60 \
+            -H "Authorization: Bearer $token" -H "Accept: application/vnd.github.raw+json" \
+            "https://api.github.com/repos/r-sousa/EU-transp-weekly/contents/statistics/recovery-20260920/mn-intake/R04-GAPS-20261217/audit.py?ref=$MN_PRIVATE_BASE" \
+            -o "$RUNNER_TEMP/mn-r04-audit.py"
+          python "$RUNNER_TEMP/mn-r04-audit.py" 2>"$RUNNER_TEMP/mn-qa-stderr.txt"
+      - name: Confirm no public data release
+        if: always()
+        run: echo "Private result sink; no public artifact upload."
