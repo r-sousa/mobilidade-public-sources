@@ -23,7 +23,7 @@ jobs:
         env:
           MN_PRIVATE_READ_TOKEN: ${{ secrets.MN_PRIVATE_READ_TOKEN }}
           MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
-          MN_PRIVATE_BASE: 2baccaaf3242b82da73c88d3d8c4ac1bf5a9d2e8
+          MN_PRIVATE_BASE: 24edaf84713d1f671acd34a28b18fea0f2b2a3b4
         shell: bash
         run: |
           set -euo pipefail
