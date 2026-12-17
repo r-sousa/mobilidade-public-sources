@@ -23,14 +23,14 @@ jobs:
         env:
           MN_PRIVATE_READ_TOKEN: ${{ secrets.MN_PRIVATE_READ_TOKEN }}
           MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
-          MN_PRIVATE_BASE: 8d072b51d472abc7109243bf396cb6e30cd89b92
+          MN_PRIVATE_BASE: 402706f4e448dbe25c321e500fa81e16a17b9fa0
         shell: bash
         run: |
           set -euo pipefail
           token="${MN_PRIVATE_READ_TOKEN:-$MN_PRIVATE_SINK_TOKEN}"
           curl --silent --show-error --fail --retry 2 --max-time 60 \
             -H "Authorization: Bearer $token" -H "Accept: application/vnd.github.raw+json" \
-            "https://api.github.com/repos/r-sousa/EU-transp-weekly/contents/statistics/recovery-20260920/mn-intake/R04-GAPS-20261217/audit.py?ref=$MN_PRIVATE_BASE" \
+            "https://api.github.com/repos/r-sousa/EU-transp-weekly/contents/statistics/recovery-20260920/mn-intake/R04-GAPS-20261217/audit-followup.py?ref=$MN_PRIVATE_BASE" \
             -o "$RUNNER_TEMP/mn-r04-audit.py"
           python "$RUNNER_TEMP/mn-r04-audit.py" 2>"$RUNNER_TEMP/mn-qa-stderr.txt"
       - name: Confirm no public data release
