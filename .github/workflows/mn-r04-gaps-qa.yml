@@ -18,19 +18,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install --disable-pip-version-check --quiet requests pymupdf shapely
+      - run: python -m pip install --disable-pip-version-check --quiet requests pymupdf shapely pyogrio geopandas
       - name: Run pinned private QA script without public output
         env:
           MN_PRIVATE_READ_TOKEN: ${{ secrets.MN_PRIVATE_READ_TOKEN }}
           MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
-          MN_PRIVATE_BASE: 402706f4e448dbe25c321e500fa81e16a17b9fa0
+          MN_PRIVATE_BASE: 2baccaaf3242b82da73c88d3d8c4ac1bf5a9d2e8
         shell: bash
         run: |
           set -euo pipefail
           token="${MN_PRIVATE_READ_TOKEN:-$MN_PRIVATE_SINK_TOKEN}"
           curl --silent --show-error --fail --retry 2 --max-time 60 \
             -H "Authorization: Bearer $token" -H "Accept: application/vnd.github.raw+json" \
-            "https://api.github.com/repos/r-sousa/EU-transp-weekly/contents/statistics/recovery-20260920/mn-intake/R04-GAPS-20261217/audit-followup.py?ref=$MN_PRIVATE_BASE" \
+            "https://api.github.com/repos/r-sousa/EU-transp-weekly/contents/statistics/recovery-20260920/mn-intake/R04-GAPS-20261217/audit-f67.py?ref=$MN_PRIVATE_BASE" \
             -o "$RUNNER_TEMP/mn-r04-audit.py"
           python "$RUNNER_TEMP/mn-r04-audit.py" 2>"$RUNNER_TEMP/mn-qa-stderr.txt"
       - name: Confirm no public data release
