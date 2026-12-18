@@ -1,0 +1,23 @@
+name: Mobilidade Norte — public SDM master directory probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['extraction_requests/MN-SDM-PUBLIC-PROBE-20261218.json']
+permissions:
+  contents: read
+concurrency:
+  group: mn-sdm-public-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 src/mn_public_acquisition/sdm_public_directory_probe.py
+        env:
+          SDM_NOT_BEFORE: "2026-12-18T17:19:00+00:00"
