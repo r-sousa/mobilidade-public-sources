@@ -31,31 +31,31 @@ function decode(segment) {
 }
 function obj(segment){return JSON.parse(new TextDecoder().decode(decode(segment)));}
 async function checkIdentity(req) {
-  const auth=req.headers.get("Authorization");
-  if(!auth || auth.length>16000 || !auth.startsWith("Bearer "))return false;
-  try {
-    const parts=auth.slice(7).split(".");
-    if(parts.length!==3)return false;
-    const [head,payload,signature]=parts;
-    const h=obj(head), p=obj(payload), now=Date.now()/1000;
-    if(h.alg!=="RS256" || typeof h.kid!=="string" ||
-       p.iss!==ISSUER || p.aud!==AUD || p.repository!==REPO || String(p.repository_id)!=="1378959222" ||
-       String(p.repository_owner_id)!=="54295669" || p.ref!==REF || p.workflow_ref!==WORKFLOW ||
-       p.event_name!=="push" || String(p.run_attempt)!=="1" ||
-       !Number.isFinite(p.exp) || !Number.isFinite(p.nbf) || !Number.isFinite(p.iat) ||
-       p.exp<=now || p.nbf>now+5 || p.iat>now+5 || p.iat<now-900 || p.exp-p.iat>900) return false;
-    const keys=await fetch(ISSUER+"/.well-known/jwks",{redirect:"error",cache:"no-store",signal:AbortSignal.timeout(10000)});
-    if(!keys.ok) return false;
-    const jwk=(await keys.json()).keys.find(k=>k.kid===h.kid && k.kty==="RSA" && (!k.alg||k.alg==="RS256") && (!k.use||k.use==="sig"));
-    if(!jwk)return false;
-    const key=await crypto.subtle.importKey("jwk",jwk,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
-    return await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,decode(signature),new TextEncoder().encode(head+"."+payload));
-  }catch{return false;}
+ const auth=req.headers.get("Authorization");
+ if(!auth || auth.length>16000 || !auth.startsWith("Bearer "))return "missing_bearer";
+ try {
+ const parts=auth.slice(7).split(".");
+ if(parts.length!==3)return "jwt_format";
+ const [head,payload,signature]=parts;
+ const h=obj(head), p=obj(payload), now=Date.now()/1000;
+ if(h.alg!=="RS256" || typeof h.kid!=="string")return "jose_header";
+ if(p.iss!==ISSUER || p.aud!==AUD)return "issuer_audience";
+ if(p.repository!==REPO || String(p.repository_id)!=="1378959222" || String(p.repository_owner_id)!=="54295669")return "repository_identity";
+ if(p.ref!==REF || p.workflow_ref!==WORKFLOW || p.event_name!=="push" || String(p.run_attempt)!=="1")return "workflow_identity";
+ if(!Number.isFinite(p.exp) || !Number.isFinite(p.nbf) || !Number.isFinite(p.iat) || p.exp<=now || p.nbf>now+5 || p.iat>now+5 || p.iat<now-900 || p.exp-p.iat>900)return "token_time";
+ let keys;
+ try {keys=await fetch(ISSUER+"/.well-known/jwks",{redirect:"error",cache:"no-store",headers:{"Accept":"application/json","User-Agent":"Mobilidade-Norte-BICSP-Identity-Verifier/1.0 (Cloudflare Workers)"},signal:AbortSignal.timeout(10000)});}catch(e){return "jwks_fetch_"+(e?.name||"error");}
+ if(!keys.ok)return "jwks_http_"+keys.status;
+ const jwk=(await keys.json()).keys.find(k=>k.kid===h.kid && k.kty==="RSA" && (!k.alg||k.alg==="RS256") && (!k.use||k.use==="sig"));
+ if(!jwk)return "jwks_key_not_found";
+ const key=await crypto.subtle.importKey("jwk",jwk,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
+ return await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,decode(signature),new TextEncoder().encode(head+"."+payload)) ? "verified" : "signature_invalid";
+ }catch(e){return "verification_"+(e?.name||"error");}
 }
 export default { async fetch(req) {
   const u=new URL(req.url);
   if(u.pathname!=="/probe" || u.search || req.method!=="POST" || Date.now()>DEADLINE)return json({error:"not_found"},404);
-  if(!(await checkIdentity(req)))return json({error:"unauthorized"},401);
+  const stage=await checkIdentity(req); if(stage!=="verified")return json({error:"unauthorized",diagnostic_stage:stage},401);
   const started=new Date().toISOString();
   try {
     const upstream=await fetch(SOURCE,{method:"GET",redirect:"manual",cache:"no-store",
