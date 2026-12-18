@@ -20,7 +20,7 @@ jobs:
           base='https://mn-bicsp-connectivity-probe.ricardo-psousa-9af.workers.dev'
           for method,path in [('GET','/'),('POST','/probe')]:
               try:
-                  try: r=o.open(urllib.request.Request(base+path,method=method,headers={'Accept':'application/json'},data=b'' if method=='POST' else None),timeout=15)
+                  try: r=o.open(urllib.request.Request(base+path,method=method,headers={'Accept':'application/json','User-Agent':'Mobilidade-Norte-BICSP-Connectivity-Diagnostic/1.0 (GitHub Actions)'},data=b'' if method=='POST' else None),timeout=15)
                   except urllib.error.HTTPError as e:r=e
                   with r:
                       body=r.read(1024)
