@@ -1,1 +1,1 @@
-{"purpose":"OIDC claims-only diagnostic; no Worker or BI-CSP request"}
+{"purpose":"One guarded probe with revised strict signature verifier; no retries","worker_version":"ff331ac5"}
