@@ -1,0 +1,23 @@
+name: Mobilidade Norte — BI-CSP Windows network pilot
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/mn-bicsp-windows-connectivity.yml']
+permissions:
+  contents: read
+concurrency:
+  group: mn-bicsp-connectivity
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout trusted branch
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the runner DNS, TCP and TLS path (no BI-CSP HTTP data)
+        run: python src/mn_public_acquisition/bicsp_connectivity.py
