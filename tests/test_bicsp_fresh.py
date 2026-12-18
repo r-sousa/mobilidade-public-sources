@@ -120,6 +120,28 @@ class TestAdapter(unittest.TestCase):
         self.assertEqual(len(calls),1)
         self.assertEqual(snapshots[-1]["status"],"PAUSED_CONNECTIVITY")
         self.assertEqual(snapshots[-1]["windows_started"],4)
+    def test_scoped_approved_proxy_transport(self):
+        import subprocess
+        proxy="https://fictional.example:443"
+        def fake(args,**kw):
+            self.assertEqual(args[:2],["curl","--disable"])
+            self.assertNotIn(proxy,args)
+            self.assertNotIn("--insecure",args)
+            self.assertNotIn("--proxy-insecure",args)
+            self.assertEqual(kw["env"]["https_proxy"],proxy)
+            self.assertNotIn("MN_PRIVATE_SINK_TOKEN",kw["env"])
+            self.assertNotIn("GITHUB_TOKEN",kw["env"])
+            self.assertNotIn("HTTPS_PROXY",kw["env"])
+            pathlib.Path(args[args.index("--output")+1]).write_bytes(b'{"Success":true}')
+            pathlib.Path(args[args.index("--dump-header")+1]).write_text("HTTP/1.1 200 Connection established\n\nHTTP/1.1 200 OK\nContent-Type: application/json\n\n")
+            return subprocess.CompletedProcess(args,0,b"200",b"")
+        with patch.dict(os.environ,{"BI_CSP_APPROVED_HTTPS_PROXY":proxy,"MN_PRIVATE_SINK_TOKEN":"fictional-token","GITHUB_TOKEN":"fictional-token","HTTPS_PROXY":"https://unrelated.example"}):
+            with patch.object(b.subprocess,"run",fake):
+                self.assertEqual(b.provider_fetch_approved_proxy(b.HIERARCHY_URL)[0],{"Success":True})
+        with patch.dict(os.environ,{"BI_CSP_APPROVED_HTTPS_PROXY":"http://fictional.example"}):
+            with self.assertRaises(ValueError):b.approved_proxy_environment()
+        with patch.dict(os.environ,{"BI_CSP_APPROVED_HTTPS_PROXY":""}):
+            with self.assertRaises(ValueError):b.approved_proxy_environment()
     def test_provider_host_rejects_nonofficial(self):
         with self.assertRaises(ValueError):b.provider_fetch("https://example.com/")
 if __name__=="__main__":unittest.main()

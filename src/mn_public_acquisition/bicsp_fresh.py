@@ -58,16 +58,41 @@ class CurlTransportError(urllib.error.URLError):
         super().__init__("curl transport failed")
         self.curl_exit_code=code
 
+def approved_proxy_environment():
+    proxy=os.environ.get("BI_CSP_APPROVED_HTTPS_PROXY","")
+    try:
+        q=urllib.parse.urlparse(proxy)
+        if q.scheme!="https" or not q.hostname or q.path not in ("","/") or q.query or q.fragment:
+            raise ValueError("approved HTTPS proxy configuration absent or invalid")
+        _=q.port
+    except ValueError:
+        raise ValueError("approved HTTPS proxy configuration absent or invalid") from None
+    # Deliberately do not forward private repository tokens, inherited
+    # proxy settings, API credentials or unrelated workflow secrets.
+    env={k:os.environ[k] for k in ("PATH","HOME","LANG","LC_ALL","TMPDIR") if k in os.environ}
+    env["https_proxy"]=proxy
+    return env
+
 def provider_fetch_curl_tls12(url):
+    return provider_fetch_curl(url,force_tls12=True)
+
+def provider_fetch_approved_proxy(url):
+    return provider_fetch_curl(url,approved_proxy=True)
+
+def provider_fetch_curl(url,force_tls12=False,approved_proxy=False):
     q=urllib.parse.urlparse(url)
     if q.scheme!="https" or q.hostname!="bicsp.min-saude.pt":raise ValueError("provider host mismatch")
     with tempfile.TemporaryDirectory() as d:
         body=Path(d)/"body";headers=Path(d)/"headers"
-        args=["curl","--silent","--show-error","--proto","=https","--tlsv1.2","--tls-max","1.2",
-              "--connect-timeout","12","--max-time","45","--max-filesize",str(MAX_RESPONSE),
+        args=["curl","--disable","--silent","--show-error","--proto","=https"]
+        if force_tls12:args+=["--tlsv1.2","--tls-max","1.2"]
+        if approved_proxy:args+=["--noproxy",""]
+        args+=["--connect-timeout","12","--max-time","45","--max-filesize",str(MAX_RESPONSE),
               "--header","Accept: application/json;odata=verbose","--user-agent",UA,
               "--output",str(body),"--dump-header",str(headers),"--write-out","%{http_code}",url]
-        p=subprocess.run(args,capture_output=True,timeout=60)
+        kwargs={"capture_output":True,"timeout":60}
+        if approved_proxy:kwargs["env"]=approved_proxy_environment()
+        p=subprocess.run(args,**kwargs)
         if p.returncode:raise CurlTransportError(p.returncode)
         status=int(p.stdout.decode("ascii"))
         blocks=re.split(r"\r?\n\r?\n",headers.read_text(encoding="iso-8859-1").strip())
@@ -87,7 +112,7 @@ def classify_error(e):
     else:kind="schema_or_http_error"
     reason=getattr(e,"reason",e)
     detail={"reason_type":type(reason).__name__}
-    if isinstance(e,CurlTransportError):detail.update(network_class={6:"DNS_RESOLUTION",7:"TCP_CONNECTION",28:"TIMEOUT",35:"TLS_NEGOTIATION",56:"TLS_OR_RECEIVE_RESET",60:"TLS_CERTIFICATE"}.get(e.curl_exit_code,"CURL_TRANSPORT"),curl_exit_code=e.curl_exit_code)
+    if isinstance(e,CurlTransportError):detail.update(network_class={5:"PROXY_DNS",6:"DNS_RESOLUTION",7:"TCP_CONNECTION",28:"TIMEOUT",35:"TLS_NEGOTIATION",56:"TLS_OR_RECEIVE_RESET",60:"TLS_CERTIFICATE",97:"PROXY_HANDSHAKE"}.get(e.curl_exit_code,"CURL_TRANSPORT"),curl_exit_code=e.curl_exit_code)
     elif isinstance(reason,socket.gaierror):detail.update(network_class="DNS_RESOLUTION",network_errno=reason.errno)
     elif isinstance(reason,ssl.SSLCertVerificationError):detail.update(network_class="TLS_CERTIFICATE",tls_verify_code=reason.verify_code)
     elif isinstance(reason,ssl.SSLError):detail.update(network_class="TLS_PROTOCOL",network_errno=reason.errno)
@@ -311,9 +336,9 @@ def parse_cfg(path):
     if c["private_repo"]!=REPO or c["private_branch"]!=BRANCH:raise ValueError("unexpected private sink")
     if not re.fullmatch(r"\d{8}",c["campaign_id"].split("-")[2]):raise ValueError("invalid campaign date")
     c["root"]=BASE+"/"+c["campaign_id"].split("-")[2]+"/"+c["campaign_id"]
-    for k,v,lo,hi in (("job_budget_minutes",c["job_budget_minutes"],10,220),("checkpoint_every",c["checkpoint_every"],1,10),("max_windows",c["max_windows"],1,4)):
+    for k,v,lo,hi in (("job_budget_minutes",c["job_budget_minutes"],10,220),("checkpoint_every",c["checkpoint_every"],1,10),("max_windows",c["max_windows"],1,5 if c.get("transport")=="curl_approved_https_proxy" else 4)):
         if not isinstance(v,int) or not lo<=v<=hi:raise ValueError("invalid bounded campaign setting: "+k)
-    if c.get("transport","urllib") not in ("urllib","curl_tls12"):raise ValueError("invalid transport")
+    if c.get("transport","urllib") not in ("urllib","curl_tls12","curl_approved_https_proxy"):raise ValueError("invalid transport")
     return c
 
 def set_output(resume):
@@ -321,6 +346,7 @@ def set_output(resume):
         with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("resume="+("true" if resume else "false")+"\n")
 
 def run(cfg):
+    if cfg.get("transport")=="curl_approved_https_proxy":approved_proxy_environment()
     sink=GitHubSink(cfg["root"],cfg["campaign_id"]);state=sink.load() or new_state(cfg)
     if state["status"]=="COMPLETE_WITH_GAPS":
         print("Campaign already completed; no provider requests.",flush=True);set_output(False);return 0
@@ -331,7 +357,7 @@ def run(cfg):
     deadline=time.monotonic()+cfg["job_budget_minutes"]*60
     dirty=0;consecutive_transient=0;resume=False
     transport=cfg.get("transport","urllib")
-    fetch=provider_fetch_curl_tls12 if transport=="curl_tls12" else provider_fetch
+    fetch={"curl_tls12":provider_fetch_curl_tls12,"curl_approved_https_proxy":provider_fetch_approved_proxy,"urllib":provider_fetch}[transport]
     try:
         while True:
             unit=next_unit(state) if state["hierarchy"] else None

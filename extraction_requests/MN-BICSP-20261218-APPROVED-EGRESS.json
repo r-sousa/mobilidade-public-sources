@@ -1,0 +1,23 @@
+{
+  "campaign_id": "bicsp-fresh-20261218-v1",
+  "private_repo": "r-sousa/EU-transp-weekly",
+  "private_branch": "mobilidade-norte-recovery-20260919",
+  "source_class": "BI_CSP_CURRENT_OFFICIAL_ONLY",
+  "strategy": "fresh hierarchy and fresh addresses; never load previous inventory",
+  "priority": [
+    "Norte health region USF/UCSP",
+    "USF/UCSP of Guarda, Viseu D\u00e3o-Laf\u00f5es and Regi\u00e3o de Aveiro"
+  ],
+  "expected_previous_directory_counts_for_monitoring_only": {
+    "phase_1": 395,
+    "phase_2": 84,
+    "total": 479
+  },
+  "job_budget_minutes": 220,
+  "checkpoint_every": 10,
+  "max_windows": 5,
+  "publication_authorized": false,
+  "transport": "curl_approved_https_proxy",
+  "single_connectivity_pilot": true,
+  "revision": "20261218-provider-approved-egress-manual-only"
+}

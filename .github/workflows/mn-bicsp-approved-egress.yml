@@ -1,0 +1,34 @@
+name: Mobilidade Norte — BI-CSP approved institutional HTTPS egress
+on:
+  workflow_dispatch:
+    inputs:
+      provider_approved_route:
+        description: Confirm this institutional HTTPS proxy is authorised for BI-CSP access
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: mn-bicsp-official-fresh-20261218
+  cancel-in-progress: false
+jobs:
+  acquire:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/main' && inputs.provider_approved_route
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate adapter offline
+        run: python3 -m unittest discover -s tests -p test_bicsp_fresh.py
+        env:
+          PYTHONPATH: src
+      - name: Resume official BI-CSP campaign using approved provider-only HTTPS transport
+        env:
+          MN_PRIVATE_READ_TOKEN: ${{ secrets.MN_PRIVATE_READ_TOKEN }}
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+          BI_CSP_APPROVED_HTTPS_PROXY: ${{ secrets.BI_CSP_APPROVED_HTTPS_PROXY }}
+          PYTHONPATH: src
+        run: python3 src/mn_public_acquisition/bicsp_fresh.py --request extraction_requests/MN-BICSP-20261218-APPROVED-EGRESS.json
