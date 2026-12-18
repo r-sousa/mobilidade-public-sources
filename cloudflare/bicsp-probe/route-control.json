@@ -1,1 +1,1 @@
-{"purpose":"Worker reachability and no-auth gate only; no BI-CSP requests"}
+{"purpose":"Worker reachability and no-auth gate only; no BI-CSP requests","client":"descriptive application User-Agent, not browser impersonation"}
