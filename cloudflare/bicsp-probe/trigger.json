@@ -1,1 +1,1 @@
-{"purpose":"Public GitHub signing key retrieval only; no source or Worker request"}
+{"purpose":"Single fixed-source pilot; strict GitHub JWT validation with issuer public-key pin","worker_version":"41b7c128"}
