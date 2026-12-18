@@ -311,7 +311,7 @@ def parse_cfg(path):
     if c["private_repo"]!=REPO or c["private_branch"]!=BRANCH:raise ValueError("unexpected private sink")
     if not re.fullmatch(r"\d{8}",c["campaign_id"].split("-")[2]):raise ValueError("invalid campaign date")
     c["root"]=BASE+"/"+c["campaign_id"].split("-")[2]+"/"+c["campaign_id"]
-    for k,v,lo,hi in (("job_budget_minutes",c["job_budget_minutes"],10,220),("checkpoint_every",c["checkpoint_every"],1,10),("max_windows",c["max_windows"],1,3)):
+    for k,v,lo,hi in (("job_budget_minutes",c["job_budget_minutes"],10,220),("checkpoint_every",c["checkpoint_every"],1,10),("max_windows",c["max_windows"],1,4)):
         if not isinstance(v,int) or not lo<=v<=hi:raise ValueError("invalid bounded campaign setting: "+k)
     if c.get("transport","urllib") not in ("urllib","curl_tls12"):raise ValueError("invalid transport")
     return c
@@ -359,9 +359,9 @@ def run(cfg):
                 e=attempt(state,"address",fetch,url,unit,transport=transport)
             dirty+=1
             if e["status"]=="transient_error":
-                if cfg.get("single_connectivity_pilot") and len(state["attempts"])==prior_attempts+1 and e.get("curl_exit_code") is not None:
+                if cfg.get("single_connectivity_pilot") and len(state["attempts"])==prior_attempts+1 and e.get("http_status") is None:
                     e["cooldown_seconds"]=300
-                    state["status"]="PAUSED_CONNECTIVITY";state["reason"]="Single verified TLS 1.2 transport pilot failed before HTTP; no further source requests."
+                    state["status"]="PAUSED_CONNECTIVITY";state["reason"]="Single verified transport pilot failed before HTTP; no further source requests."
                     break
                 consecutive_transient+=1
                 e["cooldown_seconds"]=300*(2**(consecutive_transient-1))

@@ -101,6 +101,25 @@ class TestAdapter(unittest.TestCase):
         with patch.object(b.subprocess,"run",return_value=subprocess.CompletedProcess([],35,b"000",b"")):
             with self.assertRaises(b.CurlTransportError) as ctx:b.provider_fetch_curl_tls12(b.HIERARCHY_URL)
             self.assertEqual(b.classify_error(ctx.exception)["network_class"],"TLS_NEGOTIATION")
+    def test_standard_transport_single_pilot_stops_before_http(self):
+        snapshots=[]; calls=[]
+        class Sink:
+            def __init__(self,*args):pass
+            def load(self):
+                s=state();s["windows_started"]=3;s["status"]="PAUSED_SESSION_INTERRUPTED"
+                return s
+            def commit(self,s):
+                snapshots.append(json.loads(json.dumps(s)))
+                return b.outputs(s)[1]
+        def fetch(url):
+            calls.append(url)
+            raise urllib.error.URLError(ConnectionResetError(104,"reset"))
+        cfg={"root":"private/test","campaign_id":"bicsp-fresh-20261218-v1","max_windows":4,"job_budget_minutes":30,"checkpoint_every":10,"single_connectivity_pilot":True}
+        with patch.object(b,"GitHubSink",Sink),patch.object(b,"provider_fetch",fetch),patch.object(b,"progress"),patch.object(b,"set_output"):
+            self.assertEqual(b.run(cfg),1)
+        self.assertEqual(len(calls),1)
+        self.assertEqual(snapshots[-1]["status"],"PAUSED_CONNECTIVITY")
+        self.assertEqual(snapshots[-1]["windows_started"],4)
     def test_provider_host_rejects_nonofficial(self):
         with self.assertRaises(ValueError):b.provider_fetch("https://example.com/")
 if __name__=="__main__":unittest.main()

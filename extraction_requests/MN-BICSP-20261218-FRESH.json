@@ -15,9 +15,9 @@
   },
   "job_budget_minutes": 220,
   "checkpoint_every": 10,
-  "max_windows": 3,
+  "max_windows": 4,
   "publication_authorized": false,
-  "transport": "curl_tls12",
+  "transport": "urllib",
   "single_connectivity_pilot": true,
-  "revision": "20261218-tls12-connectivity-pilot"
+  "revision": "20261218-github-macos-route-pilot"
 }
