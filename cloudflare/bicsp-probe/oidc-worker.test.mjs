@@ -1,10 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "./oidc-worker.mjs";
+import {readFile} from "node:fs/promises";
 const enc=new TextEncoder();
 const repo="r-sousa/mobilidade-public-sources",ref="refs/heads/bicsp-cloudflare-probe-20261218";
 const kp=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
 const jwk=await crypto.subtle.exportKey("jwk",kp.publicKey);jwk.kid="test";jwk.alg="RS256";jwk.use="sig";
+const source=await readFile(new URL("./oidc-worker.mjs",import.meta.url),"utf8");
+const pinned=JSON.parse(source.match(/const PINNED_JWK=(.*);/)[1]);
+await crypto.subtle.importKey("jwk",pinned,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
+const edited=source.replace(/const PINNED_JWK=.*;/,"const PINNED_JWK="+JSON.stringify(jwk)+";");
+const {default:worker}=await import("data:text/javascript;base64,"+Buffer.from(edited).toString("base64"));
 const b64=x=>Buffer.from(x).toString("base64url");
 async function token(changes={}){
  const now=Math.floor(Date.now()/1000);
@@ -24,16 +29,16 @@ test("verify real signature against trusted key and request one fixed official s
  const original=globalThis.fetch;let calls=[];
  globalThis.fetch=async (url,opts)=>{
   calls.push(url);assert.equal(opts.headers?.Authorization,undefined);
-  if(url.endsWith("/.well-known/jwks"))return Response.json({keys:[jwk]});
+  
   assert.match(url,/^https:\/\/bicsp\.min-saude\.pt\/pt\/biufs\//);assert.equal(opts.cache,"no-store");
   return new Response('{"d":[]}',{headers:{"Content-Type":"application/json",Date:new Date().toUTCString()}});
  };
- try{const r=await worker.fetch(request(await token()));const d=await r.json();assert.equal(r.status,200);assert.equal(d.result,"candidate");assert.equal(calls.length,2);assert.equal(d.body,undefined);}
+ try{const r=await worker.fetch(request(await token()));const d=await r.json();assert.equal(r.status,200);assert.equal(d.result,"candidate");assert.equal(calls.length,1);assert.equal(d.body,undefined);}
  finally{globalThis.fetch=original;}
 });
 test("deny forged signature without contacting origin",async()=>{
  const original=globalThis.fetch;let calls=0;
  globalThis.fetch=async()=>{calls++;return Response.json({keys:[jwk]});};
- try{let t=await token();t=t.slice(0,t.lastIndexOf(".")+1)+b64(new Uint8Array(256));assert.equal((await worker.fetch(request(t))).status,401);assert.equal(calls,1);}
+ try{let t=await token();t=t.slice(0,t.lastIndexOf(".")+1)+b64(new Uint8Array(256));assert.equal((await worker.fetch(request(t))).status,401);assert.equal(calls,0);}
  finally{globalThis.fetch=original;}
 });
