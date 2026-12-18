@@ -32,6 +32,13 @@ jobs:
           except Exception as e:
               print('OIDC token acquisition failed:',type(e).__name__)
               raise SystemExit(2)
+          import base64, time
+          part=token.split('.')[1]
+          claims=json.loads(base64.urlsafe_b64decode(part+'='*(-len(part)%4)))
+          names=['iss','aud','repository','repository_id','repository_owner_id','ref','workflow_ref','event_name','run_attempt','iat','nbf','exp']
+          print('NONSECRET_OIDC_CLAIMS',json.dumps({k:claims.get(k) for k in names},sort_keys=True))
+          print('TIME_NOW',int(time.time()))
+          raise SystemExit(0)  # claims-only diagnostic; no Worker or BI-CSP request
           target='https://mn-bicsp-connectivity-probe.ricardo-psousa-9af.workers.dev/probe'
           try:
               with opener.open(urllib.request.Request(target,method='POST',data=b'',headers={'Authorization':'Bearer '+token,'Accept':'application/json','User-Agent':'Mobilidade-Norte-BICSP-Connectivity-Diagnostic/1.0 (GitHub Actions)'}),timeout=55) as f:
