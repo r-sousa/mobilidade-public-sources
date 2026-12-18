@@ -24,6 +24,7 @@ const AUD="urn:mn:bicsp:cloudflare:probe:20261218";
 const REPO="r-sousa/mobilidade-public-sources";
 const REF="refs/heads/bicsp-cloudflare-probe-20261218";
 const WORKFLOW=REPO+"/.github/workflows/mn-bicsp-cloudflare-probe.yml@"+REF;
+const PINNED_JWK={"e":"AQAB","kid":"38826b17-6a30-5f9b-b169-8beb8202f723","kty":"RSA","n":"5Manmy-zwsk3wEftXNdKFZec4rSWENW4jTGevlvAcU9z3bgLBogQVvqYLtu9baVm2B3rfe5onadobq8po5UakJ0YsTiiEfXWdST7YI2Sdkvv-hOYMcZKYZ4dFvuSO1vQ2DgEkw_OZNiYI1S518MWEcNxnPU5u67zkawAGsLlmXNbOylgVfBRJrG8gj6scr-sBs4LaCa3kg5IuaCHe1pB-nSYHovGV_z0egE83C098FfwO1dNZBWeo4Obhb5Z-ZYFLJcZfngMY0zJnCVNmpHQWOgxfGikh3cwi4MYrFrbB4NTlxbrQ3bL-rGKR5X318veyDlo8Dyz2KWMobT4wB9U1Q"};
 const DEADLINE=Date.parse("2026-12-18T18:45:00Z");
 function decode(segment) {
   if(!/^[A-Za-z0-9_-]+$/.test(segment))throw new Error("invalid_base64");
@@ -43,11 +44,8 @@ async function checkIdentity(req) {
  if(p.repository!==REPO || String(p.repository_id)!=="1378959222" || String(p.repository_owner_id)!=="54295669")return "repository_identity";
  if(p.ref!==REF || p.workflow_ref!==WORKFLOW || p.event_name!=="push" || String(p.run_attempt)!=="1")return "workflow_identity";
  if(!Number.isFinite(p.exp) || !Number.isFinite(p.nbf) || !Number.isFinite(p.iat) || p.exp<=now || p.nbf>now+5 || p.iat>now+5 || p.iat<now-900 || p.exp-p.iat>900)return "token_time";
- let keys;
- try {keys=await fetch(ISSUER+"/.well-known/jwks",{redirect:"error",cache:"no-store",headers:{"Accept":"application/json","User-Agent":"Mobilidade-Norte-BICSP-Identity-Verifier/1.0 (Cloudflare Workers)"},signal:AbortSignal.timeout(10000)});}catch(e){return "jwks_fetch_"+(e?.name||"error");}
- if(!keys.ok)return "jwks_http_"+keys.status;
- const jwk=(await keys.json()).keys.find(k=>k.kid===h.kid && k.kty==="RSA" && (!k.alg||k.alg==="RS256") && (!k.use||k.use==="sig"));
- if(!jwk)return "jwks_key_not_found";
+ const jwk=h.kid===PINNED_JWK.kid ? PINNED_JWK : null;
+ if(!jwk)return "pinned_key_not_found";
  const key=await crypto.subtle.importKey("jwk",jwk,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
  return await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,decode(signature),new TextEncoder().encode(head+"."+payload)) ? "verified" : "signature_invalid";
  }catch(e){return "verification_"+(e?.name||"error");}
