@@ -142,6 +142,57 @@ class TestAdapter(unittest.TestCase):
             with self.assertRaises(ValueError):b.approved_proxy_environment()
         with patch.dict(os.environ,{"BI_CSP_APPROVED_HTTPS_PROXY":""}):
             with self.assertRaises(ValueError):b.approved_proxy_environment()
+    def test_public_relay_strict_metadata_and_digest(self):
+        from email.utils import formatdate
+        from io import BytesIO
+        url=b.PROVIDER+"/pt/biufs/1/811/9001/200/_vti_bin/SPMS.BICSP.SharePoint/biufs.svc/addresses/UF/200"
+        raw=b'{"Success":true,"MoradasUF":[]}'
+        class Response(BytesIO):
+            status=200
+            headers={"X-Cors-Source":"upstream","Cache-Control":"no-store, no-transform","Date":formatdate(usegmt=True),"Content-Type":"application/json"}
+        def fake(req,timeout):
+            self.assertEqual(req.full_url,"https://proxy.cors.dev/"+url)
+            self.assertIsNone(req.get_header("Authorization"))
+            return Response(raw)
+        with patch.object(b.RELAY_OPENER,"open",fake):
+            obj,digest,meta=b.relay_pilot_fetch(url,url,b.sha(raw))
+            self.assertTrue(meta["reference_digest_match"])
+            self.assertEqual(digest,b.sha(raw))
+            with self.assertRaises(b.RelayGateError) as ctx:b.relay_pilot_fetch(url,url,"0"*64)
+            self.assertEqual(ctx.exception.reason_code,"RELAY_PILOT_HASH_MISMATCH")
+        with patch.object(b.RELAY_OPENER,"open",fake):
+            Response.headers["Age"]="100"
+            with self.assertRaises(b.RelayGateError) as ctx:b.provider_fetch_public_relay(url)
+            self.assertEqual(ctx.exception.reason_code,"RELAY_CACHE_GATE")
+            Response.headers.pop("Age")
+            Response.headers["X-Cors-Source"]="gateway"
+            with self.assertRaises(b.RelayGateError):b.provider_fetch_public_relay(url)
+        with self.assertRaises(b.RelayGateError):b.provider_fetch_public_relay("https://example.com/")
+    def test_public_relay_owner_optout_stops(self):
+        url=b.PROVIDER+"/pt/biufs/1/811/9001/200/_vti_bin/SPMS.BICSP.SharePoint/biufs.svc/addresses/UF/200"
+        e=urllib.error.HTTPError("https://proxy.cors.dev",403,"",{"X-Cors-Source":"gateway","X-Cors-Error":"owner_opted_out"},None)
+        with patch.object(b.RELAY_OPENER,"open",side_effect=e):
+            with self.assertRaises(b.RelayGateError) as ctx:b.provider_fetch_public_relay(url)
+        self.assertEqual(b.classify_error(ctx.exception)["status"],"access_denied")
+    def test_public_relay_pilot_rejects_whole_campaign_on_mismatch(self):
+        snapshots=[];calls=[]
+        class Sink:
+            def __init__(self,*args):pass
+            def load(self):
+                s=state();s["windows_started"]=4;s["status"]="PAUSED_CONNECTIVITY";return s
+            def commit(self,s):
+                snapshots.append(json.loads(json.dumps(s)))
+                return b.outputs(s)[1]
+        url=b.PROVIDER+"/pt/biufs/1/811/9001/200/_vti_bin/SPMS.BICSP.SharePoint/biufs.svc/addresses/UF/200"
+        def fake(u):
+            calls.append(u);return {"Success":True,"MoradasUF":[]},"b"*64,{"relay_source":"upstream"}
+        cfg={"root":"private/test","campaign_id":"bicsp-fresh-20261218-v1","max_windows":5,"job_budget_minutes":30,"checkpoint_every":10,"transport":"cors_public_json"}
+        with patch.object(b,"GitHubSink",Sink),patch.object(b,"verified_relay_reference",return_value=(url,"a"*64)),patch.object(b,"provider_fetch_public_relay",fake),patch.object(b,"progress"),patch.object(b,"set_output"):
+            self.assertEqual(b.run(cfg),1)
+        self.assertEqual(calls,[url])
+        self.assertEqual(snapshots[-1]["status"],"PAUSED_RELAY_PILOT")
+        self.assertEqual(snapshots[-1]["attempts"][-1]["status"],"schema_or_http_error")
+        self.assertNotIn("rows",snapshots[-1]["attempts"][-1])
     def test_provider_host_rejects_nonofficial(self):
         with self.assertRaises(ValueError):b.provider_fetch("https://example.com/")
 if __name__=="__main__":unittest.main()

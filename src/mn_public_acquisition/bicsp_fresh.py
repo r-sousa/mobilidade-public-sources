@@ -103,7 +103,86 @@ def provider_fetch_curl(url,force_tls12=False,approved_proxy=False):
         if len(raw)>MAX_RESPONSE:raise ValueError("provider response size limit exceeded")
         return json.loads(raw),sha(raw)
 
+class RelayGateError(ValueError):
+    def __init__(self,reason,receipt=None,denied=False):
+        super().__init__(reason)
+        self.reason_code=reason;self.receipt=receipt or {};self.denied=denied
+
+class NoRelayRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):return None
+
+RELAY_HOST="proxy.cors.dev"
+RELAY_OPENER=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRelayRedirect())
+
+def relay_metadata(status,h):
+    return {"relay_host":RELAY_HOST,"relay_http_status":status,"relay_source":h.get("X-Cors-Source"),"relay_error":h.get("X-Cors-Error"),
+            "cache_control":h.get("Cache-Control"),"cache_status":h.get("X-Cors-Cache-Status"),"age":h.get("Age"),
+            "date":h.get("Date"),"content_type":h.get("Content-Type"),"retry_after":h.get("Retry-After")}
+
+def provider_fetch_public_relay(url):
+    # Only public official address endpoints from the verified hierarchy.
+    q=urllib.parse.urlparse(url)
+    m=re.fullmatch(r"/pt/biufs/\d+/\d+/\d+/(\d+)/_vti_bin/SPMS\.BICSP\.SharePoint/biufs\.svc/addresses/UF/(\d+)",q.path)
+    if q.scheme!="https" or q.netloc!="bicsp.min-saude.pt" or q.query or q.fragment or not m or m[1]!=m[2]:
+        raise RelayGateError("RELAY_TARGET_NOT_ALLOWED")
+    target="https://"+RELAY_HOST+"/"+url
+    req=urllib.request.Request(target,headers={"Accept":"application/json;odata=verbose","User-Agent":UA})
+    try:
+        with RELAY_OPENER.open(req,timeout=45) as f:
+            meta=relay_metadata(f.status,f.headers)
+            if meta["relay_source"]!="upstream":raise RelayGateError("RELAY_UPSTREAM_NOT_ATTESTED",meta)
+            if f.status!=200:raise RelayGateError("RELAY_UNEXPECTED_STATUS",meta)
+            cc=(meta["cache_control"] or "").lower()
+            if "no-store" not in cc or "no-transform" not in cc or (meta["age"] not in (None,"0")) or (meta["cache_status"] or "").lower() in ("hit","stale","cached"):
+                raise RelayGateError("RELAY_CACHE_GATE",meta)
+            try:
+                delta=abs(parsedate_to_datetime(meta["date"]).timestamp()-time.time())
+            except (TypeError,ValueError,OverflowError):raise RelayGateError("RELAY_DATE_MISSING",meta) from None
+            if delta>600:raise RelayGateError("RELAY_DATE_STALE",meta)
+            if not (meta["content_type"] or "").lower().startswith("application/json"):
+                raise RelayGateError("RELAY_CONTENT_TYPE",meta)
+            raw=f.read(MAX_RESPONSE+1)
+            if len(raw)>MAX_RESPONSE:raise RelayGateError("RELAY_SIZE_GATE",meta)
+            meta["response_bytes"]=len(raw)
+            return json.loads(raw),sha(raw),meta
+    except urllib.error.HTTPError as e:
+        meta=relay_metadata(e.code,e.headers)
+        # An origin denial, gateway denial or explicit opt-out is never bypassed.
+        if e.code in (401,403,407) or meta["relay_error"]=="owner_opted_out":
+            raise RelayGateError("RELAY_ACCESS_DENIED",meta,denied=True) from None
+        if meta["relay_source"]!="upstream":
+            raise RelayGateError("RELAY_GATEWAY_ERROR",meta) from None
+        if e.code in (404,410) or e.code in TRANSIENT:
+            err=urllib.error.HTTPError(url,e.code,"verified upstream HTTP response",e.headers,None)
+            err.relay_receipt=meta;raise err from None
+        raise RelayGateError("RELAY_UNEXPECTED_STATUS",meta) from None
+
+def verified_relay_reference(sink,state):
+    path=sink.root+"/network_diagnostics/route-comparison-20261218.json"
+    rec=sink.gh("contents/"+urllib.parse.quote(path,safe="/")+"?ref="+urllib.parse.quote(BRANCH,safe=""))
+    raw=base64.b64decode(rec["content"])
+    if gitsha(raw)!=rec["sha"]:raise ValueError("private diagnostic receipt hash mismatch")
+    d=json.loads(raw)["local_bicsp_route"]
+    u=next_unit(state)
+    if not u or d.get("campaign_id")!=state["campaign_id"] or d.get("unit_code")!=u["unit_code"] or d.get("http_status")!=200 or d.get("schema_valid") is not True:
+        raise ValueError("relay pilot reference does not match pending unit")
+    expected=u["unit_url"]+"/_vti_bin/SPMS.BICSP.SharePoint/biufs.svc/addresses/UF/"+u["unit_code"]
+    if d.get("source_url")!=expected or not re.fullmatch(r"[a-f0-9]{64}",d.get("response_sha256","")):
+        raise ValueError("relay pilot reference invalid")
+    return expected,d["response_sha256"]
+
+def relay_pilot_fetch(url,expected_url,expected_digest):
+    if url!=expected_url:raise RelayGateError("RELAY_PILOT_TARGET_MISMATCH")
+    obj,digest,meta=provider_fetch_public_relay(url)
+    if digest!=expected_digest:
+        meta["observed_sha256"]=digest
+        raise RelayGateError("RELAY_PILOT_HASH_MISMATCH",meta)
+    meta["reference_digest_match"]=True
+    return obj,digest,meta
+
 def classify_error(e):
+    if isinstance(e,RelayGateError):
+        return {"status":"access_denied" if e.denied else "schema_or_http_error","http_status":e.receipt.get("relay_http_status") if e.receipt.get("relay_source")=="upstream" else None,"retry_after":e.receipt.get("retry_after"),"error_type":type(e).__name__,"network_class":e.reason_code,"relay_receipt":e.receipt}
     status=e.code if isinstance(e,urllib.error.HTTPError) else None
     retry=e.headers.get("Retry-After") if isinstance(e,urllib.error.HTTPError) and e.headers else None
     if status in (401,403):kind="access_denied"
@@ -122,7 +201,7 @@ def classify_error(e):
     elif str(reason)=="cross-origin redirect refused":detail.update(network_class="CROSS_ORIGIN_REDIRECT")
     elif isinstance(e,urllib.error.HTTPError):detail.update(network_class="HTTP_RESPONSE")
     else:detail.update(network_class="OTHER")
-    return {"status":kind,"http_status":status,"retry_after":retry,"error_type":type(e).__name__}|detail
+    return {"status":kind,"http_status":status,"retry_after":retry,"error_type":type(e).__name__}|detail|({"relay_receipt":e.relay_receipt} if hasattr(e,"relay_receipt") else {})
 
 def retry_delay(rec,base=300):
     retry=rec.get("retry_after");delay=float(max(base,300))
@@ -195,7 +274,8 @@ def attempt(state,record_type,fetch,url,unit=None,transport="urllib"):
     if unit:rec["unit_code"]=unit["unit_code"];rec["phase"]=unit["priority_phase"]
     st=time.monotonic()
     try:
-        obj,digest=fetch(url)
+        result=fetch(url);obj,digest=result[:2]
+        if len(result)==3:rec.update(relay_receipt=result[2],http_status=200)
         if record_type=="hierarchy":
             h=hierarchy_filter(obj);d=directory(h)
             if not any(r["priority_phase"]==1 for r in d) or {r["uls_code"] for r in d if r["priority_phase"]==2}!=ADJACENT_ULS:
@@ -230,7 +310,7 @@ def outputs(state):
     latest=latest_units(state);units=directory(state["hierarchy"]) if state.get("hierarchy") else []
     by={r["unit_code"]:r for r in units};sites=[];receipts=[]
     for k,e in sorted(latest.items()):
-        receipts.append({q:e.get(q) for q in ("unit_code","phase","status","source_url","request_started_at","retrieved_at","source_sha256","http_status","retry_after","error_type","request_elapsed_seconds")}|{"site_rows":len(e.get("rows",[]))})
+        receipts.append({q:e.get(q) for q in ("unit_code","phase","status","source_url","request_started_at","retrieved_at","source_sha256","http_status","retry_after","error_type","request_elapsed_seconds","transport")}|{"site_rows":len(e.get("rows",[]))})
         for row in e.get("rows",[]):
             sites.append(by[k]|row|{"retrieved_at":e["retrieved_at"],"source_url":e["source_url"],"source_sha256":e["source_sha256"]})
     phases=counts(state)
@@ -246,7 +326,7 @@ def outputs(state):
     qa={"schema_version":1,"campaign_id":state["campaign_id"],"status":state["status"],"reason":state["reason"],
         "as_of":now(),"collection_window":{"from":start,"to":end},"directory_retrieved":state["hierarchy_meta"],
         "directory_records":len(state["hierarchy"]["UFList"]) if state["hierarchy"] else None,
-        "phase1_terminal_completion":state.get("phase1_terminal_completion"),
+        "phase1_terminal_completion":state.get("phase1_terminal_completion"),"relay_pilot":state.get("relay_pilot"),"transport_attempt_counts":dict(collections.Counter(e.get("transport","previous") for e in state["attempts"])),
         "core_mainland_units":len(units),"phases":phases,"attempts":len(state["attempts"]),
         "address_rows":len(sites),"valid_coordinate_rows":sum(valid_coord(r) for r in sites),
         "distinct_candidate_coordinate_pairs":len(coords),"observed_min_gap_seconds":round(min(gaps),3) if gaps else None,
@@ -255,7 +335,7 @@ def outputs(state):
         "no_old_or_osm_data":True,"routing_eligible":False,"public_data_publication_authorized":False,
         "limits":["Directory membership does not establish active operation or access entitlement.","Coordinate pairs are candidate locations, not confirmed distinct buildings.","No NUTS spatial attribution or road routing is performed by this acquisition worker.","Empty/error/not-found responses are unresolved service-location evidence."]}
     fields=["unit_code","unit_type","unit_name","health_region_code","health_region","uls_code","uls","area_code","area","unit_url","priority_phase"]
-    rfields=["unit_code","phase","status","source_url","request_started_at","retrieved_at","source_sha256","http_status","retry_after","error_type","request_elapsed_seconds","site_rows"]
+    rfields=["unit_code","phase","status","source_url","request_started_at","retrieved_at","source_sha256","http_status","retry_after","error_type","request_elapsed_seconds","transport","site_rows"]
     files={"state.json.gz":gz(dump(state)),"qa.json":dump(qa),
            "bicsp_primary_units_mainland.csv.gz":gz(csv_bytes(units,fields)),
            "bicsp_primary_sites_candidate.csv.gz":gz(csv_bytes(sites,fields+list(FIELDS)+["retrieved_at","source_url","source_sha256"])),
@@ -336,9 +416,9 @@ def parse_cfg(path):
     if c["private_repo"]!=REPO or c["private_branch"]!=BRANCH:raise ValueError("unexpected private sink")
     if not re.fullmatch(r"\d{8}",c["campaign_id"].split("-")[2]):raise ValueError("invalid campaign date")
     c["root"]=BASE+"/"+c["campaign_id"].split("-")[2]+"/"+c["campaign_id"]
-    for k,v,lo,hi in (("job_budget_minutes",c["job_budget_minutes"],10,220),("checkpoint_every",c["checkpoint_every"],1,10),("max_windows",c["max_windows"],1,5 if c.get("transport")=="curl_approved_https_proxy" else 4)):
+    for k,v,lo,hi in (("job_budget_minutes",c["job_budget_minutes"],10,220),("checkpoint_every",c["checkpoint_every"],1,10),("max_windows",c["max_windows"],1,5 if c.get("transport") in ("curl_approved_https_proxy","cors_public_json") else 4)):
         if not isinstance(v,int) or not lo<=v<=hi:raise ValueError("invalid bounded campaign setting: "+k)
-    if c.get("transport","urllib") not in ("urllib","curl_tls12","curl_approved_https_proxy"):raise ValueError("invalid transport")
+    if c.get("transport","urllib") not in ("urllib","curl_tls12","curl_approved_https_proxy","cors_public_json"):raise ValueError("invalid transport")
     return c
 
 def set_output(resume):
@@ -352,12 +432,13 @@ def run(cfg):
         print("Campaign already completed; no provider requests.",flush=True);set_output(False);return 0
     if state["windows_started"]>=cfg["max_windows"]:
         print("Campaign execution-window cap reached; manual review required.",flush=True);set_output(False);return 0
+    transport=cfg.get("transport","urllib")
+    reference=verified_relay_reference(sink,state) if transport=="cors_public_json" else None
     state["windows_started"]+=1;prior_attempts=len(state["attempts"])
     state["status"]="RUNNING";state["reason"]="";progress(sink.commit(state))
     deadline=time.monotonic()+cfg["job_budget_minutes"]*60
     dirty=0;consecutive_transient=0;resume=False
-    transport=cfg.get("transport","urllib")
-    fetch={"curl_tls12":provider_fetch_curl_tls12,"curl_approved_https_proxy":provider_fetch_approved_proxy,"urllib":provider_fetch}[transport]
+    fetch={"curl_tls12":provider_fetch_curl_tls12,"curl_approved_https_proxy":provider_fetch_approved_proxy,"urllib":provider_fetch,"cors_public_json":provider_fetch_public_relay}[transport]
     try:
         while True:
             unit=next_unit(state) if state["hierarchy"] else None
@@ -378,12 +459,22 @@ def run(cfg):
             if delay:
                 if delay>=60:print("Provider cooldown; checkpoint retained; sleeping "+str(round(delay))+" seconds.",flush=True)
                 time.sleep(delay)
+            if reference and len(state["attempts"])==prior_attempts:
+                def active_fetch(url):return relay_pilot_fetch(url,*reference)
+            else:active_fetch=fetch
             if state["hierarchy"] is None:
-                e=attempt(state,"hierarchy",fetch,HIERARCHY_URL,transport=transport)
+                e=attempt(state,"hierarchy",active_fetch,HIERARCHY_URL,transport=transport)
             else:
                 url=unit["unit_url"]+"/_vti_bin/SPMS.BICSP.SharePoint/biufs.svc/addresses/UF/"+unit["unit_code"]
-                e=attempt(state,"address",fetch,url,unit,transport=transport)
+                e=attempt(state,"address",active_fetch,url,unit,transport=transport)
             dirty+=1
+            if reference and len(state["attempts"])==prior_attempts+1:
+                if e["status"] not in ("ok","empty") or not e.get("relay_receipt",{}).get("reference_digest_match"):
+                    if e["status"]=="transient_error":e["cooldown_seconds"]=retry_delay(e,300)
+                    state["status"]="PAUSED_RELAY_PILOT";state["reason"]="Public relay pilot failed provenance, availability, access or exact reference digest; stop without further requests."
+                    break
+                state["relay_pilot"]={"verified_at":e["retrieved_at"],"relay_host":RELAY_HOST,"reference_digest_match":True,"source_sha256":e["source_sha256"]}
+                progress(sink.commit(state));dirty=0
             if e["status"]=="transient_error":
                 if cfg.get("single_connectivity_pilot") and len(state["attempts"])==prior_attempts+1 and e.get("http_status") is None:
                     e["cooldown_seconds"]=300

@@ -1,0 +1,31 @@
+name: Mobilidade Norte — BI-CSP public JSON relay pilot and acquisition
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['extraction_requests/MN-BICSP-20261218-PUBLIC-RELAY.json']
+permissions:
+  contents: read
+concurrency:
+  group: mn-bicsp-official-fresh-20261218
+  cancel-in-progress: false
+jobs:
+  acquire:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout trusted branch
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate adapter offline
+        run: python3 -m unittest discover -s tests -p test_bicsp_fresh.py
+        env:
+          PYTHONPATH: src
+      - name: Verify one pending unit against independent response digest; continue only if exact
+        env:
+          MN_PRIVATE_READ_TOKEN: ${{ secrets.MN_PRIVATE_READ_TOKEN }}
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+          PYTHONPATH: src
+        run: python3 src/mn_public_acquisition/bicsp_fresh.py --request extraction_requests/MN-BICSP-20261218-PUBLIC-RELAY.json
