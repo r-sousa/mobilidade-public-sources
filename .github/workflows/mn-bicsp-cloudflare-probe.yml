@@ -34,7 +34,7 @@ jobs:
               raise SystemExit(2)
           target='https://mn-bicsp-connectivity-probe.ricardo-psousa-9af.workers.dev/probe'
           try:
-              with opener.open(urllib.request.Request(target,method='POST',data=b'',headers={'Authorization':'Bearer '+token,'Accept':'application/json'}),timeout=55) as f:
+              with opener.open(urllib.request.Request(target,method='POST',data=b'',headers={'Authorization':'Bearer '+token,'Accept':'application/json','User-Agent':'Mobilidade-Norte-BICSP-Connectivity-Diagnostic/1.0 (GitHub Actions)'}),timeout=55) as f:
                   result=json.loads(f.read(65536))
                   print('Worker response status:',f.status)
           except urllib.error.HTTPError as e:
