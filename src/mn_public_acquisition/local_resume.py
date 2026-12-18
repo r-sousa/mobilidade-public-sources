@@ -32,11 +32,16 @@ class LocalSink:
 
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--request",required=True);p.add_argument("--local-root",required=True)
+    p.add_argument("--resume-interrupted",action="store_true",help="Manual takeover only after confirming previous worker has stopped; permits one additional bounded local window")
     a=p.parse_args();ROOT=Path(a.local_root).resolve()
     ROOT.mkdir(parents=True,exist_ok=True)
     with (ROOT/"worker.lock").open("a") as lock:
         fcntl.flock(lock.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
         cfg=b.parse_cfg(a.request)
         cfg.update(transport="urllib",single_connectivity_pilot=False,checkpoint_every=1)
+        if a.resume_interrupted:
+            state=LocalSink(cfg["root"],cfg["campaign_id"]).load()
+            if state["status"]!="COMPLETE_WITH_GAPS":
+                cfg["max_windows"]=max(cfg["max_windows"],state["windows_started"]+1)
         b.GitHubSink=LocalSink
         sys.exit(b.run(cfg))
