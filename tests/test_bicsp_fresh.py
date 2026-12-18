@@ -1,5 +1,5 @@
 """Offline-only checks using fictional institutional directory records."""
-import datetime as dt, gzip, json, os, pathlib, sys, tempfile, unittest, urllib.error
+import datetime as dt, gzip, json, os, pathlib, sys, tempfile, unittest, urllib.error, socket, ssl
 from unittest.mock import patch
 try:from mn_public_acquisition import bicsp_fresh as b
 except ImportError:import bicsp_fresh as b
@@ -43,6 +43,11 @@ class TestAdapter(unittest.TestCase):
         e=urllib.error.HTTPError("https://bicsp.min-saude.pt/",503,"",{"Retry-After":"900"},None)
         r=b.classify_error(e);r["retrieved_at"]="2026-01-01T00:00:00+00:00"
         self.assertEqual(r["status"],"transient_error");self.assertEqual(b.retry_delay(r),900)
+    def test_underlying_dns_and_tls_classification(self):
+        e=urllib.error.URLError(socket.gaierror(-2,"name resolution"))
+        self.assertEqual(b.classify_error(e)["network_class"],"DNS_RESOLUTION")
+        e=urllib.error.URLError(ssl.SSLError("TLS error"))
+        self.assertEqual(b.classify_error(e)["network_class"],"TLS_PROTOCOL")
     def test_access_denial_not_retryable(self):
         e=urllib.error.HTTPError("https://bicsp.min-saude.pt/",403,"",{},None)
         self.assertEqual(b.classify_error(e)["status"],"access_denied")

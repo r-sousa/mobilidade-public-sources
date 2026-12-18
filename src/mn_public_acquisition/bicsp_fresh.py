@@ -4,7 +4,7 @@ All provider requests are serial. No OSM, historical data or public artifacts.
 """
 from __future__ import annotations
 import argparse, base64, collections, csv, datetime as dt, gzip, hashlib, io, json
-import os, random, re, sys, time, urllib.error, urllib.parse, urllib.request
+import os, random, re, sys, time, ssl, socket, urllib.error, urllib.parse, urllib.request
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
@@ -59,7 +59,18 @@ def classify_error(e):
     elif status in (404,410):kind="endpoint_not_found"
     elif status in TRANSIENT or isinstance(e,(urllib.error.URLError,TimeoutError)):kind="transient_error"
     else:kind="schema_or_http_error"
-    return {"status":kind,"http_status":status,"retry_after":retry,"error_type":type(e).__name__}
+    reason=getattr(e,"reason",e)
+    detail={"reason_type":type(reason).__name__}
+    if isinstance(reason,socket.gaierror):detail.update(network_class="DNS_RESOLUTION",network_errno=reason.errno)
+    elif isinstance(reason,ssl.SSLCertVerificationError):detail.update(network_class="TLS_CERTIFICATE",tls_verify_code=reason.verify_code)
+    elif isinstance(reason,ssl.SSLError):detail.update(network_class="TLS_PROTOCOL",network_errno=reason.errno)
+    elif isinstance(reason,(TimeoutError,socket.timeout)):detail.update(network_class="TIMEOUT")
+    elif isinstance(reason,ConnectionError):detail.update(network_class="TCP_CONNECTION",network_errno=getattr(reason,"errno",None))
+    elif isinstance(reason,OSError):detail.update(network_class="NETWORK_OS_ERROR",network_errno=reason.errno)
+    elif str(reason)=="cross-origin redirect refused":detail.update(network_class="CROSS_ORIGIN_REDIRECT")
+    elif isinstance(e,urllib.error.HTTPError):detail.update(network_class="HTTP_RESPONSE")
+    else:detail.update(network_class="OTHER")
+    return {"status":kind,"http_status":status,"retry_after":retry,"error_type":type(e).__name__}|detail
 
 def retry_delay(rec,base=300):
     retry=rec.get("retry_after");delay=float(max(base,300))
@@ -188,6 +199,7 @@ def outputs(state):
         "address_rows":len(sites),"valid_coordinate_rows":sum(valid_coord(r) for r in sites),
         "distinct_candidate_coordinate_pairs":len(coords),"observed_min_gap_seconds":round(min(gaps),3) if gaps else None,
         "source_errors":dict(collections.Counter(e["status"] for e in state["attempts"] if e["status"] not in ("ok","empty"))),
+        "source_error_classes":dict(collections.Counter(e.get("network_class","UNCLASSIFIED_PREVIOUS") for e in state["attempts"] if e["status"] not in ("ok","empty"))),
         "no_old_or_osm_data":True,"routing_eligible":False,"public_data_publication_authorized":False,
         "limits":["Directory membership does not establish active operation or access entitlement.","Coordinate pairs are candidate locations, not confirmed distinct buildings.","No NUTS spatial attribution or road routing is performed by this acquisition worker.","Empty/error/not-found responses are unresolved service-location evidence."]}
     fields=["unit_code","unit_type","unit_name","health_region_code","health_region","uls_code","uls","area_code","area","unit_url","priority_phase"]
