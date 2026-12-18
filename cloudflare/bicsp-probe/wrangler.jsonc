@@ -1,0 +1,8 @@
+{
+  "name": "mn-bicsp-connectivity-probe",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-18",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {"enabled": false}
+}
