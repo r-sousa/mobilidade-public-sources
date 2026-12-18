@@ -1,0 +1,89 @@
+"""Offline-only checks using fictional institutional directory records."""
+import datetime as dt, gzip, json, os, pathlib, sys, tempfile, unittest, urllib.error
+from unittest.mock import patch
+try:from mn_public_acquisition import bicsp_fresh as b
+except ImportError:import bicsp_fresh as b
+
+def item(code,parent,title,url):
+    return {"Code":code,"ParentCode":parent,"Title":title,"URL":url}
+def hfixture():
+    return {"ARSList":[item(1,-1,"Norte","/pt/biufs/1"),item(2,-1,"Centro","/pt/biufs/2")],
+            "ULSList":[item(811,1,"ULS Example Norte","/pt/biufs/1/811"),item(921,2,"ULS Example Guarda","/pt/biufs/2/921"),item(925,2,"ULS Example Viseu","/pt/biufs/2/925"),item(928,2,"ULS Example Aveiro","/pt/biufs/2/928"),item(922,2,"ULS Example Other","/pt/biufs/2/922")],
+            "ACESList":[item(9001,811,"Area A","/pt/biufs/1/811/9001"),item(9002,921,"Area B","/pt/biufs/2/921/9002"),item(9003,922,"Other","/pt/biufs/2/922/9003"),item(9004,925,"Area C","/pt/biufs/2/925/9004"),item(9005,928,"Area D","/pt/biufs/2/928/9005")],
+            "UFList":[item(100,921,"UCSP Test B","/pt/biufs/2/921/9002/100"),item(200,811,"USF Test A","/pt/biufs/1/811/9001/200"),item(201,811,"UCSP Test A2","/pt/biufs/1/811/9001/201"),item(300,811,"UCC Test excluded","/pt/biufs/1/811/9001/300"),item(400,922,"USF Test other","/pt/biufs/2/922/9003/400"),item(500,925,"USF Test C","/pt/biufs/2/925/9004/500"),item(600,928,"USF Test D","/pt/biufs/2/928/9005/600")]}
+def state():
+    s=b.new_state({"campaign_id":"bicsp-fresh-20261218-v1"});s["hierarchy"]=b.hierarchy_filter(hfixture());return s
+def event(code,status,seq=0,rows=None):
+    t=dt.datetime(2026,1,1,tzinfo=dt.timezone.utc)+dt.timedelta(seconds=seq*12)
+    return {"event":"address","unit_code":code,"status":status,"request_started_at":t.isoformat(),"retrieved_at":(t+dt.timedelta(seconds=2)).isoformat(),"source_url":"https://bicsp.min-saude.pt/","source_sha256":"a"*64,"rows":rows or []}
+class TestAdapter(unittest.TestCase):
+    def test_strict_scope_and_priority(self):
+        r=b.directory(hfixture());self.assertEqual([x["unit_code"] for x in r],["200","201","100","500","600","400"])
+        s=state()
+        self.assertEqual(len(b.selected(s)),5);self.assertEqual(b.next_unit(s)["unit_code"],"200")
+        s["attempts"]=[event("200","ok"),event("201","empty",1)]
+        self.assertEqual(b.next_unit(s)["unit_code"],"100")
+    def test_transient_pending_preserves_priority(self):
+        s=state();s["attempts"]=[event("200","transient_error")]
+        self.assertEqual(b.next_unit(s)["unit_code"],"200")
+    def test_no_old_records(self):
+        s=b.new_state({"campaign_id":"bicsp-fresh-20261218-v1"})
+        self.assertEqual(s["attempts"],[]);self.assertIsNone(s["hierarchy"])
+        self.assertTrue(s["policy"]["fresh_acquisition"])
+    def test_core_duplicate_fail_closed(self):
+        h=hfixture();h["UFList"].append(h["UFList"][1].copy())
+        with self.assertRaises(ValueError):b.directory(h)
+    def test_unrelated_fields_not_persisted(self):
+        z=b.institutional_rows({"Success":True,"MoradasUF":[{"longitude":-8.1,"latitude":41.2,"staff_name":"not retained"}]})
+        self.assertNotIn("staff_name",z[0]);self.assertEqual(set(z[0]),set(b.FIELDS))
+    def test_empty_vs_schema(self):
+        self.assertEqual(b.institutional_rows({"Success":True,"MoradasUF":[]}),[])
+        with self.assertRaises(ValueError):b.institutional_rows({"Success":True})
+    def test_503_retry_after(self):
+        e=urllib.error.HTTPError("https://bicsp.min-saude.pt/",503,"",{"Retry-After":"900"},None)
+        r=b.classify_error(e);r["retrieved_at"]="2026-01-01T00:00:00+00:00"
+        self.assertEqual(r["status"],"transient_error");self.assertEqual(b.retry_delay(r),900)
+    def test_access_denial_not_retryable(self):
+        e=urllib.error.HTTPError("https://bicsp.min-saude.pt/",403,"",{},None)
+        self.assertEqual(b.classify_error(e)["status"],"access_denied")
+    def test_private_export_and_reconciliation(self):
+        s=state();s["attempts"]=[event("200","ok",0,[{"latitude":41.2,"longitude":-8.1}]),event("201","empty",1)]
+        files,q=b.outputs(s)
+        self.assertEqual(q["address_rows"],1);self.assertEqual(q["valid_coordinate_rows"],1)
+        self.assertEqual(q["phases"][0]["terminal_responses"],2);self.assertEqual(q["phases"][1]["terminal_responses"],0)
+        self.assertEqual(json.loads(gzip.decompress(files["state.json.gz"]))["campaign_id"],s["campaign_id"])
+        self.assertFalse(q["public_data_publication_authorized"]);self.assertFalse(q["routing_eligible"])
+    def test_pacing_audit_rejects_overlap(self):
+        s=state();s["attempts"]=[event("200","ok",0),event("201","empty",0)]
+        with self.assertRaises(ValueError):b.outputs(s)
+    def test_end_to_end_offline_retry_and_phase_order(self):
+        class Clock:
+            def __init__(self):self.t=0.0
+            def time(self):return 1767225600+self.t
+            def sleep(self,x):self.t+=x
+            def now(self):return dt.datetime.fromtimestamp(self.time(),dt.timezone.utc).isoformat()
+        clock=Clock();calls=[];snapshots=[]
+        class Sink:
+            def __init__(self,*args):pass
+            def load(self):return None
+            def commit(self,s):
+                qa=b.outputs(s)[1]
+                snapshots.append(json.loads(json.dumps(s)))
+                return qa
+        def fetch(url):
+            calls.append(url);clock.t+=1
+            if url==b.HIERARCHY_URL:return hfixture(),"a"*64
+            code=url.rsplit("/",1)[1]
+            if code=="200" and sum(x.endswith("/UF/200") for x in calls)==1:
+                raise urllib.error.HTTPError(url,503,"",{},None)
+            return {"Success":True,"MoradasUF":[{"longitude":-8.1,"latitude":41.2}]},"b"*64
+        cfg={"root":"private/test","campaign_id":"bicsp-fresh-20261218-v1","max_windows":3,"job_budget_minutes":30,"checkpoint_every":2}
+        with patch.object(b,"GitHubSink",Sink),patch.object(b,"provider_fetch",fetch),patch.object(b,"now",clock.now),patch.object(b.time,"time",clock.time),patch.object(b.time,"monotonic",lambda:clock.t),patch.object(b.time,"sleep",clock.sleep),patch.object(b,"progress"),patch.object(b,"set_output"):
+            self.assertEqual(b.run(cfg),0)
+        final=snapshots[-1];self.assertEqual(final["status"],"COMPLETE_WITH_GAPS")
+        self.assertEqual([x.rsplit("/",1)[1] for x in calls[1:]],["200","200","201","100","500","600"])
+        self.assertEqual(len([v for v in final["attempts"] if v["status"]=="transient_error"]),1)
+        self.assertGreaterEqual(b.epoch(final["attempts"][2]["request_started_at"])-b.epoch(final["attempts"][1]["retrieved_at"]),300)
+    def test_provider_host_rejects_nonofficial(self):
+        with self.assertRaises(ValueError):b.provider_fetch("https://example.com/")
+if __name__=="__main__":unittest.main()

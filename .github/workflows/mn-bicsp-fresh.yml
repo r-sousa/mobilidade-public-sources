@@ -1,0 +1,40 @@
+name: Mobilidade Norte — BI-CSP fresh official acquisition
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['extraction_requests/MN-BICSP-20261218-FRESH.json']
+permissions:
+  contents: read
+concurrency:
+  group: mn-bicsp-official-fresh-20261218
+  cancel-in-progress: false
+jobs:
+  acquire:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Checkout trusted branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate adapter offline
+        run: python3 -m unittest discover -s tests -p test_bicsp_fresh.py
+        env:
+          PYTHONPATH: src
+      - name: Acquire current official BI-CSP data serially and checkpoint privately
+        id: acquire
+        env:
+          MN_PRIVATE_READ_TOKEN: ${{ secrets.MN_PRIVATE_READ_TOKEN }}
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+          PYTHONPATH: src
+        run: python3 src/mn_public_acquisition/bicsp_fresh.py --request extraction_requests/MN-BICSP-20261218-FRESH.json
+      - name: Queue a bounded continuation of the same campaign
+        if: steps.acquire.outputs.resume == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run mn-bicsp-fresh.yml --repo r-sousa/mobilidade-public-sources --ref main
