@@ -1,0 +1,30 @@
+name: Cloudflare Worker reachability control (no BI-CSP requests)
+on:
+  push:
+    branches: [bicsp-cloudflare-probe-20261218]
+    paths: ['cloudflare/bicsp-probe/route-control.json']
+permissions:
+  contents: read
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check Worker root and authentication gate only
+        run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.error,json
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*a,**k):return None
+          o=urllib.request.build_opener(NoRedirect())
+          base='https://mn-bicsp-connectivity-probe.ricardo-psousa-9af.workers.dev'
+          for method,path in [('GET','/'),('POST','/probe')]:
+              try:
+                  try: r=o.open(urllib.request.Request(base+path,method=method,headers={'Accept':'application/json'},data=b'' if method=='POST' else None),timeout=15)
+                  except urllib.error.HTTPError as e:r=e
+                  with r:
+                      body=r.read(1024)
+                      headers={k:r.headers.get(k) for k in ['Date','Server','Via','CF-Ray','Content-Type','Retry-After','Location','X-Request-ID','X-Content-Type-Options']}
+                      print(json.dumps({'method':method,'path':path,'status':r.code,'headers':headers,'body':body.decode('utf-8','replace')[:500]}))
+              except Exception as e: print(json.dumps({'method':method,'path':path,'error_type':type(e).__name__}))
+          PY
