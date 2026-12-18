@@ -32,6 +32,16 @@ jobs:
           except Exception as e:
               print('OIDC token acquisition failed:',type(e).__name__)
               raise SystemExit(2)
+          import base64
+          header=token.split('.')[0]
+          kid=json.loads(base64.urlsafe_b64decode(header+'='*(-len(header)%4)))['kid']
+          jwks_url='https://token.actions.githubusercontent.com/.well-known/jwks'
+          with opener.open(urllib.request.Request(jwks_url,headers={'Accept':'application/json','User-Agent':'Mobilidade-Norte-BICSP-Identity-Verifier/1.0 (GitHub Actions)'}),timeout=15) as f:
+              keys=json.load(f)['keys']
+          # Public RSA verification keys only: never print or store the identity token.
+          key=next(k for k in keys if k.get('kid')==kid)
+          print('VERIFIED_PUBLIC_JWK',json.dumps({k:key[k] for k in ['kid','kty','n','e']},sort_keys=True))
+          raise SystemExit(0)  # public-key retrieval only; no Worker or BI-CSP request
           target='https://mn-bicsp-connectivity-probe.ricardo-psousa-9af.workers.dev/probe'
           try:
               with opener.open(urllib.request.Request(target,method='POST',data=b'',headers={'Authorization':'Bearer '+token,'Accept':'application/json','User-Agent':'Mobilidade-Norte-BICSP-Connectivity-Diagnostic/1.0 (GitHub Actions)'}),timeout=55) as f:
