@@ -1,0 +1,52 @@
+name: Mobilidade Norte — Cloudflare OIDC BI-CSP single diagnostic
+on:
+  push:
+    branches: [bicsp-cloudflare-probe-20261218]
+    paths: ['cloudflare/bicsp-probe/trigger.json']
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: mn-bicsp-official-fresh-20261218
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/bicsp-cloudflare-probe-20261218' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request short-lived GitHub identity and call dedicated Worker exactly once
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.parse, urllib.error
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          oidc=os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']
+          audience='urn:mn:bicsp:cloudflare:probe:20261218'
+          url=oidc+('&' if '?' in oidc else '?')+urllib.parse.urlencode({'audience':audience})
+          try:
+              with opener.open(urllib.request.Request(url,headers={'Authorization':'Bearer '+os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN'],'Accept':'application/json'}),timeout=15) as f:
+                  token=json.load(f)['value']
+          except Exception as e:
+              print('OIDC token acquisition failed:',type(e).__name__)
+              raise SystemExit(2)
+          target='https://mn-bicsp-connectivity-probe.ricardo-psousa-9af.workers.dev/probe'
+          try:
+              with opener.open(urllib.request.Request(target,method='POST',data=b'',headers={'Authorization':'Bearer '+token,'Accept':'application/json'}),timeout=55) as f:
+                  result=json.loads(f.read(65536))
+                  print('Worker response status:',f.status)
+          except urllib.error.HTTPError as e:
+              print('Worker HTTP status:',e.code)
+              try:
+                  result=json.loads(e.read(4096))
+              except Exception:
+                  raise SystemExit(3)
+          except Exception as e:
+              print('Worker request failed:',type(e).__name__)
+              raise SystemExit(3)
+          allowed=['source_url','started_at','retrieved_at','upstream_http_status','headers','result','source_sha256','bytes','error_type','error_message','error']
+          print(json.dumps({k:result[k] for k in allowed if k in result},sort_keys=True))
+          if result.get('result')!='candidate': raise SystemExit(4)
+          PY
