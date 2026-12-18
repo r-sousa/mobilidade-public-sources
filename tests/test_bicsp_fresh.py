@@ -89,6 +89,18 @@ class TestAdapter(unittest.TestCase):
         self.assertEqual([x.rsplit("/",1)[1] for x in calls[1:]],["200","200","201","100","500","600"])
         self.assertEqual(len([v for v in final["attempts"] if v["status"]=="transient_error"]),1)
         self.assertGreaterEqual(b.epoch(final["attempts"][2]["request_started_at"])-b.epoch(final["attempts"][1]["retrieved_at"]),300)
+    def test_curl_transport(self):
+        import subprocess
+        def fake(args,**kw):
+            self.assertIn("--tls-max",args);self.assertNotIn("--insecure",args)
+            pathlib.Path(args[args.index("--output")+1]).write_bytes(b'{"Success":true}')
+            pathlib.Path(args[args.index("--dump-header")+1]).write_text("HTTP/1.1 200 OK\nContent-Type: application/json\n\n")
+            return subprocess.CompletedProcess(args,0,b"200",b"")
+        with patch.object(b.subprocess,"run",fake):
+            self.assertEqual(b.provider_fetch_curl_tls12(b.HIERARCHY_URL)[0],{"Success":True})
+        with patch.object(b.subprocess,"run",return_value=subprocess.CompletedProcess([],35,b"000",b"")):
+            with self.assertRaises(b.CurlTransportError) as ctx:b.provider_fetch_curl_tls12(b.HIERARCHY_URL)
+            self.assertEqual(b.classify_error(ctx.exception)["network_class"],"TLS_NEGOTIATION")
     def test_provider_host_rejects_nonofficial(self):
         with self.assertRaises(ValueError):b.provider_fetch("https://example.com/")
 if __name__=="__main__":unittest.main()

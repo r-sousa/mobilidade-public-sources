@@ -4,8 +4,9 @@ All provider requests are serial. No OSM, historical data or public artifacts.
 """
 from __future__ import annotations
 import argparse, base64, collections, csv, datetime as dt, gzip, hashlib, io, json
-import os, random, re, sys, time, ssl, socket, urllib.error, urllib.parse, urllib.request
+import os, random, re, sys, time, ssl, socket, subprocess, tempfile, urllib.error, urllib.parse, urllib.request
 from email.utils import parsedate_to_datetime
+from email.parser import Parser
 from pathlib import Path
 
 PROVIDER="https://bicsp.min-saude.pt"
@@ -52,6 +53,31 @@ def provider_fetch(url):
     if len(raw)>MAX_RESPONSE:raise ValueError("provider response size limit exceeded")
     return json.loads(raw),sha(raw)
 
+class CurlTransportError(urllib.error.URLError):
+    def __init__(self, code):
+        super().__init__("curl transport failed")
+        self.curl_exit_code=code
+
+def provider_fetch_curl_tls12(url):
+    q=urllib.parse.urlparse(url)
+    if q.scheme!="https" or q.hostname!="bicsp.min-saude.pt":raise ValueError("provider host mismatch")
+    with tempfile.TemporaryDirectory() as d:
+        body=Path(d)/"body";headers=Path(d)/"headers"
+        args=["curl","--silent","--show-error","--proto","=https","--tlsv1.2","--tls-max","1.2",
+              "--connect-timeout","12","--max-time","45","--max-filesize",str(MAX_RESPONSE),
+              "--header","Accept: application/json;odata=verbose","--user-agent",UA,
+              "--output",str(body),"--dump-header",str(headers),"--write-out","%{http_code}",url]
+        p=subprocess.run(args,capture_output=True,timeout=60)
+        if p.returncode:raise CurlTransportError(p.returncode)
+        status=int(p.stdout.decode("ascii"))
+        blocks=re.split(r"\r?\n\r?\n",headers.read_text(encoding="iso-8859-1").strip())
+        block=blocks[-1].splitlines()
+        h=Parser().parsestr("\n".join(block[1:]))
+        if not 200<=status<300:raise urllib.error.HTTPError(url,status,"provider HTTP response",h,None)
+        raw=body.read_bytes()
+        if len(raw)>MAX_RESPONSE:raise ValueError("provider response size limit exceeded")
+        return json.loads(raw),sha(raw)
+
 def classify_error(e):
     status=e.code if isinstance(e,urllib.error.HTTPError) else None
     retry=e.headers.get("Retry-After") if isinstance(e,urllib.error.HTTPError) and e.headers else None
@@ -61,7 +87,8 @@ def classify_error(e):
     else:kind="schema_or_http_error"
     reason=getattr(e,"reason",e)
     detail={"reason_type":type(reason).__name__}
-    if isinstance(reason,socket.gaierror):detail.update(network_class="DNS_RESOLUTION",network_errno=reason.errno)
+    if isinstance(e,CurlTransportError):detail.update(network_class={6:"DNS_RESOLUTION",7:"TCP_CONNECTION",28:"TIMEOUT",35:"TLS_NEGOTIATION",56:"TLS_OR_RECEIVE_RESET",60:"TLS_CERTIFICATE"}.get(e.curl_exit_code,"CURL_TRANSPORT"),curl_exit_code=e.curl_exit_code)
+    elif isinstance(reason,socket.gaierror):detail.update(network_class="DNS_RESOLUTION",network_errno=reason.errno)
     elif isinstance(reason,ssl.SSLCertVerificationError):detail.update(network_class="TLS_CERTIFICATE",tls_verify_code=reason.verify_code)
     elif isinstance(reason,ssl.SSLError):detail.update(network_class="TLS_PROTOCOL",network_errno=reason.errno)
     elif isinstance(reason,(TimeoutError,socket.timeout)):detail.update(network_class="TIMEOUT")
@@ -138,8 +165,8 @@ def new_state(cfg):
             "hierarchy":None,"hierarchy_meta":None,"attempts":[],"windows_started":0,
             "status":"NEW","reason":"","publication_authorized":False}
 
-def attempt(state,record_type,fetch,url,unit=None):
-    rec={"event":record_type,"source_url":url,"request_started_at":now(),"run_id":os.environ.get("GITHUB_RUN_ID","local")}
+def attempt(state,record_type,fetch,url,unit=None,transport="urllib"):
+    rec={"event":record_type,"source_url":url,"request_started_at":now(),"run_id":os.environ.get("GITHUB_RUN_ID","local"),"transport":transport}
     if unit:rec["unit_code"]=unit["unit_code"];rec["phase"]=unit["priority_phase"]
     st=time.monotonic()
     try:
@@ -286,6 +313,7 @@ def parse_cfg(path):
     c["root"]=BASE+"/"+c["campaign_id"].split("-")[2]+"/"+c["campaign_id"]
     for k,v,lo,hi in (("job_budget_minutes",c["job_budget_minutes"],10,220),("checkpoint_every",c["checkpoint_every"],1,10),("max_windows",c["max_windows"],1,3)):
         if not isinstance(v,int) or not lo<=v<=hi:raise ValueError("invalid bounded campaign setting: "+k)
+    if c.get("transport","urllib") not in ("urllib","curl_tls12"):raise ValueError("invalid transport")
     return c
 
 def set_output(resume):
@@ -302,6 +330,8 @@ def run(cfg):
     state["status"]="RUNNING";state["reason"]="";progress(sink.commit(state))
     deadline=time.monotonic()+cfg["job_budget_minutes"]*60
     dirty=0;consecutive_transient=0;resume=False
+    transport=cfg.get("transport","urllib")
+    fetch=provider_fetch_curl_tls12 if transport=="curl_tls12" else provider_fetch
     try:
         while True:
             unit=next_unit(state) if state["hierarchy"] else None
@@ -323,12 +353,16 @@ def run(cfg):
                 if delay>=60:print("Provider cooldown; checkpoint retained; sleeping "+str(round(delay))+" seconds.",flush=True)
                 time.sleep(delay)
             if state["hierarchy"] is None:
-                e=attempt(state,"hierarchy",provider_fetch,HIERARCHY_URL)
+                e=attempt(state,"hierarchy",fetch,HIERARCHY_URL,transport=transport)
             else:
                 url=unit["unit_url"]+"/_vti_bin/SPMS.BICSP.SharePoint/biufs.svc/addresses/UF/"+unit["unit_code"]
-                e=attempt(state,"address",provider_fetch,url,unit)
+                e=attempt(state,"address",fetch,url,unit,transport=transport)
             dirty+=1
             if e["status"]=="transient_error":
+                if cfg.get("single_connectivity_pilot") and len(state["attempts"])==prior_attempts+1 and e.get("curl_exit_code") is not None:
+                    e["cooldown_seconds"]=300
+                    state["status"]="PAUSED_CONNECTIVITY";state["reason"]="Single verified TLS 1.2 transport pilot failed before HTTP; no further source requests."
+                    break
                 consecutive_transient+=1
                 e["cooldown_seconds"]=300*(2**(consecutive_transient-1))
                 state["reason"]="Transient provider error; cooling down before controlled retry."
