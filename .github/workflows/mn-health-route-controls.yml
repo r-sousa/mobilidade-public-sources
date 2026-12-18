@@ -1,0 +1,21 @@
+name: Mobilidade Norte — official health HTTPS route controls
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['extraction_requests/MN-HEALTH-ROUTE-CONTROLS-20261218.json']
+permissions:
+  contents: read
+concurrency:
+  group: mn-health-route-controls
+  cancel-in-progress: false
+jobs:
+  controls:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 src/mn_public_acquisition/health_route_controls.py
