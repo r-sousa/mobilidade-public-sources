@@ -1,0 +1,7 @@
+{
+  "campaign": "bicsp-fresh-20261218-v1",
+  "purpose": "single Cloudflare OIDC connectivity diagnostic",
+  "worker_version": "772f35b5",
+  "limit": 1,
+  "requested_at": "2026-12-18T18:16:00Z"
+}
