@@ -62,13 +62,16 @@ def publish_registry(receipt):
  if m.get('current_edition')=='COS2025v1-S2':
   assert m['preservation']['raw_member']['sha256']==SHA
   return head
- prior={'source':m['source'],'preservation':m['preservation'],'rights':m['rights'],'manifest_blob_sha':oldblob}
+ prior={'producer':m['producer'],'source':m['source'],'preservation':m['preservation'],'extraction':m.get('extraction'),'runtime_overlay':m.get('runtime_overlay'),'rights':m['rights'],'manifest_blob_sha':oldblob}
  editions=m.get('editions',{});editions.setdefault('COS2023v1-S2',prior)
  m['current_edition']='COS2025v1-S2'
+ m['producer']={**m['producer'],'producer_title':'COS2025v1 — S2'}
  m['source']={**m['source'],'endpoints':[m['source']['landing_url'],URL],'confirmed_period':'COS2025v1-S2 (2025 reference); COS2023v1-S2 historical retained','variables':['native DGT land-use polygons and all COS2025v1-S2 attributes'],'acquisition_scope':'Complete Portugal mainland archive; source-native selection of polygons intersecting F18 Norte/Centro routing envelope + 2 km projected margin; not exact administrative Norte boundary.','limitations':'Different 2025 vs 2023 nomenclatures; review edition-specific codebook. Source structural QA does not prove full topological validity. Land use is not observed congestion or circulation speed.'}
  m['preservation']={'audit_date':receipt['completed_at'][:10],'audit_status':'PASS_EXACT_PRIVATE_COS2025_ARCHIVE_AND_ROUTING_HALO_EXTRACTION','private_preservation':True,'release_tags':[TAG],'release_urls':[receipt['release_url']],'release_assets':receipt['release_assets'],'raw_member':{'name':receipt['original']['filename'],'bytes':receipt['original']['bytes'],'sha256':receipt['original']['sha256'],'native_gpkg':receipt['native']},'routing_halo_extraction':receipt['extraction'],'receipt':BASE+'/acquisition-receipt.json','reassembly_manifest_asset':'F68-COS2025-reassembly.json','next_action':'Qualify version-specific COS class crosswalk and road context; compare F18 scenario methodology. No source-publication or canonical observation admission.'}
- editions['COS2025v1-S2']={'source':m['source'],'preservation':m['preservation'],'rights':m['rights']}
+ m['extraction']={'state':'SOURCE_NATIVE_PRIVATE_PRESERVED_QA_PASS',**receipt['extraction'],'administrative_membership_claimed':False,'source_geometries_clipped_or_simplified':False,'semantic_normalization_admitted':False,'canonical_observation_delta':0,'canonical_spatial_feature_delta':0}
+ editions['COS2025v1-S2']={'producer':m['producer'],'source':m['source'],'preservation':m['preservation'],'extraction':m['extraction'],'rights':m['rights']}
  m['editions']=editions
+ m['runtime_overlay']={'branch':BRANCH,'historical_runtime_overlay_edition':'COS2023v1-S2'}
  m['runtime_overlay']['cos2025_edition_refresh']={'state':'SOURCE_NATIVE_PRIVATE_PRESERVED_QA_PASS','receipt':BASE+'/acquisition-receipt.json','source_reacquisition_required':False,'canonical_spatial_feature_delta':0,'canonical_statistical_observation_delta':0,'consumer_ready_scope':'Exact original archive and routing halo source-native polygons; not road speed factors.'}
  m['project_reuse']['current_edition']='COS2025v1-S2';m['project_reuse']['lookup_path']=BASE+'/acquisition-receipt.json'
  files={'statistics/source-sets/F68/manifest.json':js(m),BASE+'/acquisition-receipt.json':js(receipt)}
@@ -98,7 +101,7 @@ def main():
  repo=call('GET','');assert repo['private'] is True,'Sink must be private'
  print('F68 acquisition starting; exact pinned DGT national COS2025 archive.',flush=True)
  start=DATE();archive=P/'COS2025v1-S2-gpkg.zip'
- run('curl','--fail','--silent','--show-error','--location','--retry','2','--retry-delay','8','--connect-timeout','30','--max-time','1200','--output',str(archive),URL)
+ run('curl','--fail','--silent','--show-error','--location','--retry','2','--retry-delay','20','--connect-timeout','100','--max-time','1200','--ipv4','--output',str(archive),URL)
  assert archive.stat().st_size==SIZE and sha(archive)==SHA,'Source edition identity mismatch'
  print('Original 876190334 bytes and SHA256 verified.',flush=True)
  with zipfile.ZipFile(archive) as z:
