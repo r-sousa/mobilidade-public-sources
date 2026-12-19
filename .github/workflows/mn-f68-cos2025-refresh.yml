@@ -1,0 +1,31 @@
+name: MN F68 COS2025 exact source and F18 routing halo
+on:
+  push:
+    branches: [mn-f68-cos2025-refresh-20261219]
+    paths:
+      - '.github/workflows/mn-f68-cos2025-refresh.yml'
+      - 'tools/mn_f68_cos2025_refresh.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mn-f68-cos2025-refresh
+  cancel-in-progress: false
+jobs:
+  acquire-preserve-register:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-f68-cos2025-refresh-20261219'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install source-native geospatial tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gdal-bin zip
+          python -m py_compile tools/mn_f68_cos2025_refresh.py
+      - name: Acquire DGT COS2025, validate, preserve in private release, register F68 edition
+        env:
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python -u tools/mn_f68_cos2025_refresh.py
