@@ -1,0 +1,32 @@
+name: MN F68 municipal official COS2025 replica availability probe
+on:
+  push:
+    branches: [mn-f68-cos2025-refresh-20261219]
+    paths: ['.github/workflows/mn-f68-cos2025-municipal-mirror-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-f68-cos2025-refresh-20261219'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Public Loulé MuniSIG DGT COS2025 layer metadata and one read-only count and sample
+        run: |
+          python -u - <<'PY'
+          import json,urllib.parse,urllib.request,urllib.error,time
+          base='https://geoloule.cm-loule.pt/arcgisnprot/rest/services/Siteadmin/COS/MapServer/10'
+          def req(url):
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url,headers={'Accept':'application/json','User-Agent':'Mobilidade Norte COS2025 official mirror QA'}),timeout=30) as r:
+                      b=r.read(3_000_001);assert len(b)<=3_000_000;d=json.loads(b);print('HTTP',r.status,'bytes',len(b),flush=True);return d
+              except Exception as e:print('UNAVAILABLE',type(e).__name__,str(e)[:150],flush=True);return {}
+          m=req(base+'?f=json');print('METADATA',json.dumps({k:m.get(k) for k in ('name','type','geometryType','extent','capabilities','maxRecordCount','maxRecordCountFactor','advancedQueryCapabilities','fields','error')})[:15000],flush=True)
+          if 'Query' not in str(m.get('capabilities','')): print('PUBLIC_QUERY_NOT_ADVERTISED; stop.');raise SystemExit(0)
+          def query(p):return req(base+'/query?'+urllib.parse.urlencode({'f':'json',**p}))
+          time.sleep(20)
+          c=query({'where':'1=1','returnCountOnly':'true'});print('COUNT',json.dumps(c)[:500],flush=True)
+          time.sleep(20)
+          a=query({'where':'1=1','outFields':'*','returnGeometry':'true','outSR':'3763','resultRecordCount':'1'});f=a.get('features',[]);print('SAMPLE',json.dumps({'count':len(f),'fields':sorted(f[0].get('attributes',{})) if f else [],'geometry_type':a.get('geometryType'),'spatial_reference':a.get('spatialReference'),'error':a.get('error')})[:3000],flush=True)
+          PY
