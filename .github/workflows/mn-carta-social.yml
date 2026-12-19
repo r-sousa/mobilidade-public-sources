@@ -1,0 +1,33 @@
+name: MN-SIG Carta Social — paced acquisition
+on:
+  push:
+    branches: [mn-carta-social-20261219]
+    paths:
+      - 'tools/mn_carta_social.py'
+      - '.github/workflows/mn-carta-social.yml'
+  workflow_dispatch:
+    inputs:
+      resume_run_id:
+        description: Previous run ID (optional)
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: mn-carta-social
+  cancel-in-progress: false
+jobs:
+  acquire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      MN_RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+      GH_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install lxml
+      - name: Acquire public official lists, detail and markers into private cumulative checkpoint
+        run: python -u tools/mn_carta_social.py

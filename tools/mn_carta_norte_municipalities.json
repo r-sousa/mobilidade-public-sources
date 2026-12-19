@@ -1,0 +1,433 @@
+[
+  {
+    "municipality_code": "1601",
+    "municipality": "Arcos de Valdevez",
+    "nuts3": "PT111"
+  },
+  {
+    "municipality_code": "1602",
+    "municipality": "Caminha",
+    "nuts3": "PT111"
+  },
+  {
+    "municipality_code": "1603",
+    "municipality": "Melgaço",
+    "nuts3": "PT111"
+  },
+  {
+    "municipality_code": "1604",
+    "municipality": "Monção",
+    "nuts3": "PT111"
+  },
+  {
+    "municipality_code": "1605",
+    "municipality": "Paredes de Coura",
+    "nuts3": "PT111"
+  },
+  {
+    "municipality_code": "1606",
+    "municipality": "Ponte da Barca",
+    "nuts3": "PT111"
+  },
+  {
+    "municipality_code": "1607",
+    "municipality": "Ponte de Lima",
+    "nuts3": "PT111"
+  },
+  {
+    "municipality_code": "1608",
+    "municipality": "Valença",
+    "nuts3": "PT111"
+  },
+  {
+    "municipality_code": "1609",
+    "municipality": "Viana do Castelo",
+    "nuts3": "PT111"
+  },
+  {
+    "municipality_code": "1610",
+    "municipality": "Vila Nova de Cerveira",
+    "nuts3": "PT111"
+  },
+  {
+    "municipality_code": "0301",
+    "municipality": "Amares",
+    "nuts3": "PT112"
+  },
+  {
+    "municipality_code": "0302",
+    "municipality": "Barcelos",
+    "nuts3": "PT112"
+  },
+  {
+    "municipality_code": "0303",
+    "municipality": "Braga",
+    "nuts3": "PT112"
+  },
+  {
+    "municipality_code": "0306",
+    "municipality": "Esposende",
+    "nuts3": "PT112"
+  },
+  {
+    "municipality_code": "0310",
+    "municipality": "Terras de Bouro",
+    "nuts3": "PT112"
+  },
+  {
+    "municipality_code": "0313",
+    "municipality": "Vila Verde",
+    "nuts3": "PT112"
+  },
+  {
+    "municipality_code": "0304",
+    "municipality": "Cabeceiras de Basto",
+    "nuts3": "PT119"
+  },
+  {
+    "municipality_code": "0307",
+    "municipality": "Fafe",
+    "nuts3": "PT119"
+  },
+  {
+    "municipality_code": "0308",
+    "municipality": "Guimarães",
+    "nuts3": "PT119"
+  },
+  {
+    "municipality_code": "1705",
+    "municipality": "Mondim de Basto",
+    "nuts3": "PT119"
+  },
+  {
+    "municipality_code": "0309",
+    "municipality": "Póvoa de Lanhoso",
+    "nuts3": "PT119"
+  },
+  {
+    "municipality_code": "0311",
+    "municipality": "Vieira do Minho",
+    "nuts3": "PT119"
+  },
+  {
+    "municipality_code": "0312",
+    "municipality": "Vila Nova de Famalicão",
+    "nuts3": "PT119"
+  },
+  {
+    "municipality_code": "0314",
+    "municipality": "Vizela",
+    "nuts3": "PT119"
+  },
+  {
+    "municipality_code": "0104",
+    "municipality": "Arouca",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "0107",
+    "municipality": "Espinho",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "1304",
+    "municipality": "Gondomar",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "1306",
+    "municipality": "Maia",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "1308",
+    "municipality": "Matosinhos",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "0113",
+    "municipality": "Oliveira de Azeméis",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "1310",
+    "municipality": "Paredes",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "1312",
+    "municipality": "Porto",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "1313",
+    "municipality": "Póvoa de Varzim",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "0109",
+    "municipality": "Santa Maria da Feira",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "1314",
+    "municipality": "Santo Tirso",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "0116",
+    "municipality": "São João da Madeira",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "1318",
+    "municipality": "Trofa",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "0119",
+    "municipality": "Vale de Cambra",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "1315",
+    "municipality": "Valongo",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "1316",
+    "municipality": "Vila do Conde",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "1317",
+    "municipality": "Vila Nova de Gaia",
+    "nuts3": "PT11A"
+  },
+  {
+    "municipality_code": "1702",
+    "municipality": "Boticas",
+    "nuts3": "PT11B"
+  },
+  {
+    "municipality_code": "1703",
+    "municipality": "Chaves",
+    "nuts3": "PT11B"
+  },
+  {
+    "municipality_code": "1706",
+    "municipality": "Montalegre",
+    "nuts3": "PT11B"
+  },
+  {
+    "municipality_code": "1709",
+    "municipality": "Ribeira de Pena",
+    "nuts3": "PT11B"
+  },
+  {
+    "municipality_code": "1712",
+    "municipality": "Valpaços",
+    "nuts3": "PT11B"
+  },
+  {
+    "municipality_code": "1713",
+    "municipality": "Vila Pouca de Aguiar",
+    "nuts3": "PT11B"
+  },
+  {
+    "municipality_code": "1301",
+    "municipality": "Amarante",
+    "nuts3": "PT11C"
+  },
+  {
+    "municipality_code": "1302",
+    "municipality": "Baião",
+    "nuts3": "PT11C"
+  },
+  {
+    "municipality_code": "0106",
+    "municipality": "Castelo de Paiva",
+    "nuts3": "PT11C"
+  },
+  {
+    "municipality_code": "0305",
+    "municipality": "Celorico de Basto",
+    "nuts3": "PT11C"
+  },
+  {
+    "municipality_code": "1804",
+    "municipality": "Cinfães",
+    "nuts3": "PT11C"
+  },
+  {
+    "municipality_code": "1303",
+    "municipality": "Felgueiras",
+    "nuts3": "PT11C"
+  },
+  {
+    "municipality_code": "1305",
+    "municipality": "Lousada",
+    "nuts3": "PT11C"
+  },
+  {
+    "municipality_code": "1307",
+    "municipality": "Marco de Canaveses",
+    "nuts3": "PT11C"
+  },
+  {
+    "municipality_code": "1309",
+    "municipality": "Paços de Ferreira",
+    "nuts3": "PT11C"
+  },
+  {
+    "municipality_code": "1311",
+    "municipality": "Penafiel",
+    "nuts3": "PT11C"
+  },
+  {
+    "municipality_code": "1813",
+    "municipality": "Resende",
+    "nuts3": "PT11C"
+  },
+  {
+    "municipality_code": "1701",
+    "municipality": "Alijó",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "1801",
+    "municipality": "Armamar",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "0403",
+    "municipality": "Carrazeda de Ansiães",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "0404",
+    "municipality": "Freixo de Espada à Cinta",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "1805",
+    "municipality": "Lamego",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "1704",
+    "municipality": "Mesão Frio",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "1807",
+    "municipality": "Moimenta da Beira",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "1707",
+    "municipality": "Murça",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "1812",
+    "municipality": "Penedono",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "1708",
+    "municipality": "Peso da Régua",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "1710",
+    "municipality": "Sabrosa",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "1711",
+    "municipality": "Santa Marta de Penaguião",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "1815",
+    "municipality": "São João da Pesqueira",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "1818",
+    "municipality": "Sernancelhe",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "1819",
+    "municipality": "Tabuaço",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "1820",
+    "municipality": "Tarouca",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "0409",
+    "municipality": "Torre de Moncorvo",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "0914",
+    "municipality": "Vila Nova de Foz Côa",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "1714",
+    "municipality": "Vila Real",
+    "nuts3": "PT11D"
+  },
+  {
+    "municipality_code": "0401",
+    "municipality": "Alfândega da Fé",
+    "nuts3": "PT11E"
+  },
+  {
+    "municipality_code": "0402",
+    "municipality": "Bragança",
+    "nuts3": "PT11E"
+  },
+  {
+    "municipality_code": "0405",
+    "municipality": "Macedo de Cavaleiros",
+    "nuts3": "PT11E"
+  },
+  {
+    "municipality_code": "0406",
+    "municipality": "Miranda do Douro",
+    "nuts3": "PT11E"
+  },
+  {
+    "municipality_code": "0407",
+    "municipality": "Mirandela",
+    "nuts3": "PT11E"
+  },
+  {
+    "municipality_code": "0408",
+    "municipality": "Mogadouro",
+    "nuts3": "PT11E"
+  },
+  {
+    "municipality_code": "0410",
+    "municipality": "Vila Flor",
+    "nuts3": "PT11E"
+  },
+  {
+    "municipality_code": "0411",
+    "municipality": "Vimioso",
+    "nuts3": "PT11E"
+  },
+  {
+    "municipality_code": "0412",
+    "municipality": "Vinhais",
+    "nuts3": "PT11E"
+  }
+]
+
