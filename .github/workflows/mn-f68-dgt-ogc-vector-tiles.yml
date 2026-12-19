@@ -1,0 +1,108 @@
+name: MN F68 COS2025 official vector tile analytical QA
+on:
+  push:
+    branches: [mn-f68-cos2025-refresh-20261219]
+    paths: ['.github/workflows/mn-f68-dgt-ogc-vector-tiles.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare-mvt-to-native:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-f68-cos2025-refresh-20261219'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Install vector tile and geometry QA readers
+        run: python -m pip install --quiet 'mapbox-vector-tile>=2,<3' 'shapely>=2.0,<3' 'pyproj>=3.6,<4'
+      - name: Discover official tiles and compare 300 m urban, periurban and rural windows against exact OGC polygons
+        run: |
+          python -u - <<'PY'
+          import json,math,time,urllib.request,urllib.parse,urllib.error,collections
+          import mapbox_vector_tile
+          from shapely.geometry import shape,Point,box
+          from shapely.ops import transform,unary_union
+          from shapely import make_valid
+          from pyproj import Transformer
+          base='https://ogcapi.dgterritorio.gov.pt/collections/cos2025v1'
+          last=0
+          def get(url,accept='application/json',limit=30_000_000):
+              global last
+              for attempt in range(2):
+                  time.sleep(max(0,(5 if attempt==0 else 20)-(time.monotonic()-last)))
+                  try:
+                      with urllib.request.urlopen(urllib.request.Request(url,headers={'Accept':accept,'User-Agent':'Mobilidade Norte F68 analytical tile QA'}),timeout=45) as r:
+                          data=r.read(limit+1);assert len(data)<=limit
+                          print('RESPONSE',json.dumps({'status':r.status,'bytes':len(data),'type':r.headers.get('Content-Type'),'crs':r.headers.get('Content-Crs'),'path':urllib.parse.urlsplit(url).path}),flush=True)
+                          return data,dict(r.headers)
+                  except urllib.error.HTTPError as ex:
+                      print('HTTP_ERROR',ex.code,urllib.parse.urlsplit(url).path,flush=True)
+                      if ex.code not in (429,500,502,503,504) or attempt: raise
+                  finally:last=time.monotonic()
+          def getjson(url):return json.loads(get(url)[0])
+          sets=getjson(base+'/tiles?f=json')
+          print('TILESET_LIST',json.dumps(sets)[:6500],flush=True)
+          meta=getjson(base+'/tiles/WebMercatorQuad/metadata?f=json')
+          print('TILESET_METADATA',json.dumps(meta)[:8000],flush=True)
+          if 'tiles' in meta and isinstance(meta['tiles'],list):
+              templates=[t for t in meta['tiles'] if isinstance(t,str) and t.startswith('https://ogcapi.dgterritorio.gov.pt/')]
+          else:templates=[]
+          if templates: print('ADVERTISED_TEMPLATE',templates[0],flush=True)
+          half=20037508.342789244
+          t_wgs=Transformer.from_crs(4326,3857,always_xy=True)
+          t_native=Transformer.from_crs(3857,3763,always_xy=True)
+          t_back=Transformer.from_crs(3763,4326,always_xy=True)
+          def tile_xy(x,y,z):
+              size=2*half/(2**z)
+              return math.floor((x+half)/size),math.floor((half-y)/size)
+          def tile_bounds(tx,ty,z):
+              size=2*half/(2**z)
+              return -half+tx*size,half-ty*size,size
+          def url_tile(z,x,y):
+              if templates:
+                  u=templates[0]
+                  for a,b in {'{z}':z,'{x}':x,'{y}':y,'{tileMatrix}':z,'{tileCol}':x,'{tileRow}':y}.items():u=u.replace(a,str(b))
+                  if '{' not in u:return u
+              return base+f'/tiles/WebMercatorQuad/{z}/{y}/{x}?f=mvt'
+          def analyse(features,window):
+              totals1=collections.defaultdict(float);totals4=collections.defaultdict(float);geom=[];bad=0;missing=0
+              for g,p in features:
+                  if not g.is_valid:bad+=1;g=make_valid(g)
+                  i=g.intersection(window)
+                  if i.is_empty or i.area==0:continue
+                  k1=p.get('cos25v1_n1_c');k4=p.get('cos25v1_n4_c')
+                  if k1 is None or k4 is None:missing+=1
+                  totals1[str(k1)]+=i.area;totals4[str(k4)]+=i.area;geom.append(i)
+              u=unary_union(geom).area if geom else 0
+              return {'coverage':u/window.area,'sum_area_fraction':sum(totals1.values())/window.area,'contributing':len(geom),'invalid':bad,'missing_class':missing,'n1':{k:v/window.area for k,v in totals1.items()},'n4':{k:v/window.area for k,v in totals4.items()}}
+          def diff(a,b,key):return sum(abs(a[key].get(k,0)-b[key].get(k,0)) for k in set(a[key])|set(b[key]))/2
+          def tile_features(z,tx,ty):
+              raw,_=get(url_tile(z,tx,ty),'application/vnd.mapbox-vector-tile, application/x-protobuf, */*')
+              decoded=mapbox_vector_tile.decode(raw,default_options={'y_coord_down':True})
+              xmin,ymax,size=tile_bounds(tx,ty,z)
+              rows=[]
+              print('MVT_LAYERS',[(k,v.get('extent'),len(v['features']),sorted(set().union(*(set(f.get('properties',{})) for f in v['features'])))) for k,v in decoded.items()],flush=True)
+              for v in decoded.values():
+                  e=v.get('extent',4096)
+                  def coord(x,y,z=None):return t_native.transform(xmin+size*x/e,ymax-size*y/e)
+                  for f in v['features']:
+                      if f.get('geometry') and f['geometry']['type'] in ('Polygon','MultiPolygon'):
+                          rows.append((transform(coord,shape(f['geometry'])),{str(k).lower():q for k,q in f.get('properties',{}).items()}))
+              return rows
+          for name,lon,lat in [('Porto',-8.61,41.15),('Famalicao',-8.52,41.41),('Rural_Transmontano',-7.35,41.72)]:
+              try:
+                  wx,wy=t_wgs.transform(lon,lat);tx,ty=tile_xy(wx,wy,14);xmin,ymax,s=tile_bounds(tx,ty,14)
+                  mx,my=xmin+s/2,ymax-s/2;nx,ny=t_native.transform(mx,my);window=Point(nx,ny).buffer(300,quad_segs=32)
+                  bounds=t_back.transform_bounds(*window.bounds,densify_pts=21)
+                  q=urllib.parse.urlencode({'f':'json','limit':100,'bbox':','.join(map(str,bounds)),'crs':'http://www.opengis.net/def/crs/EPSG/0/3763'})
+                  ref=getjson(base+'/items?'+q);n=ref.get('numberMatched');fs=ref.get('features',[])
+                  if n!=len(fs) or not fs:print('REFERENCE_INCOMPLETE',name,n,len(fs),flush=True);continue
+                  ra=analyse([(shape(f['geometry']),f['properties']) for f in fs],window)
+                  print('EXACT_REFERENCE',name,n,json.dumps(ra),flush=True)
+                  for z in (12,14):
+                      a,b=tile_xy(mx,my,z)
+                      try:
+                          rows=tile_features(z,a,b);m=analyse(rows,window)
+                          print('TILE_QA',json.dumps({'site':name,'zoom':z,'all_tile_polygons':len(rows),'reference_polygon_count':n,'reference_coverage':ra['coverage'],'tile_coverage':m['coverage'],'tile_sum_area_fraction':m['sum_area_fraction'],'missing_classes_in_window':m['missing_class'],'invalid_tile_geometries':m['invalid'],'n1_share_total_variation':diff(ra,m,'n1'),'n4_share_total_variation':diff(ra,m,'n4'),'native_reference_n1':ra['n1'],'tile_n1':m['n1']}),flush=True)
+                      except Exception as e:print('TILE_QA_ERROR',name,z,type(e).__name__,str(e)[:250],flush=True)
+              except Exception as e:print('SAMPLE_ERROR',name,type(e).__name__,str(e)[:250],flush=True)
+          PY
