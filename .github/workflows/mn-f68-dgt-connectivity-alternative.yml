@@ -1,0 +1,36 @@
+name: MN F68 official alternative DGT route diagnostic
+on:
+  push:
+    branches: [mn-f68-cos2025-refresh-20261219]
+    paths: ['.github/workflows/mn-f68-dgt-connectivity-alternative.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-f68-cos2025-refresh-20261219'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Test DGT official OGC collection metadata then one feature and SNIG metadata control; every outcome logged
+        shell: bash
+        run: |
+          set +e
+          dir="$(mktemp -d)"
+          probe() {
+            local name="$1" url="$2" rc
+            echo "PROBE $name"
+            curl --ipv4 --fail-with-body --location --silent --show-error --connect-timeout 20 --max-time 35 --max-filesize 2000000 --output "$dir/$name.json" --write-out 'http=%{http_code} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total} bytes=%{size_download}\n' "$url"
+            rc=$?
+            echo "CURL_EXIT=$rc"
+            if [ "$rc" = 0 ]; then
+              python -c 'import json,sys; j=json.load(open(sys.argv[1])); print("json_keys", sorted(j.keys())); print("feature_count",len(j.get("features",[]))); print("collection_id",j.get("id")); print("first_feature_keys",sorted(j.get("features",[{}])[0].get("properties",{}).keys()) if j.get("features") else [])' "$dir/$name.json"
+            fi
+            return 0
+          }
+          probe OGC_collection 'https://ogcapi.dgterritorio.gov.pt/collections/cos2025v1?f=json'
+          sleep 20
+          probe OGC_one_feature 'https://ogcapi.dgterritorio.gov.pt/collections/cos2025v1/items?limit=1&f=json'
+          sleep 20
+          probe SNIG_metadata_control 'https://snig.dgterritorio.gov.pt/rndg/srv/api/records/2034ca91-1752-44e6-b1b0-74146640fcfc?format=json'
+          rm -rf "$dir"
