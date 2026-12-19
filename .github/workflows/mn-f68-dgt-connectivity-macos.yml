@@ -1,0 +1,25 @@
+name: MN F68 DGT alternative runner connectivity probe
+on:
+  push:
+    branches: [mn-f68-cos2025-refresh-20261219]
+    paths: ['.github/workflows/mn-f68-dgt-connectivity-macos.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-connectivity:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-f68-cos2025-refresh-20261219'
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - name: Official DGT ZIP HEAD and one bounded OGC API request with 20s spacing
+        shell: bash
+        run: |
+          set -u
+          echo "DGT original national COS2025 ZIP HEAD (no data download)"
+          curl --ipv4 --head --location --silent --show-error --connect-timeout 25 --max-time 40 --output /dev/null --write-out 'http=%{http_code} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total}\n' 'https://geo2.dgterritorio.gov.pt/cos/S2/COS2025/COS2025v1-S2-gpkg.zip'
+          echo "ZIP curl exit=$?"
+          sleep 20
+          echo "Official DGT COS2025 OGC API collection metadata"
+          curl --ipv4 --location --silent --show-error --connect-timeout 25 --max-time 40 --max-filesize 1000000 --output /dev/null --write-out 'http=%{http_code} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total}\n' 'https://ogcapi.dgterritorio.gov.pt/collections/cos2025v1?f=json'
+          echo "OGC curl exit=$?"
