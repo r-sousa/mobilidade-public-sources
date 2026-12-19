@@ -1,0 +1,30 @@
+name: MN-SIG BGRI 2021 — three profiles and age-specific tails
+on:
+  push:
+    branches: [mn-sig-bgri-scenarios-20261219]
+    paths:
+      - 'tools/mn_sig_bgri_scenarios.py'
+      - '.github/workflows/mn-sig-bgri-scenarios.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mn-sig-bgri-scenarios
+  cancel-in-progress: false
+jobs:
+  route-and-register:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install routing and data dependencies
+        run: python -m pip install 'numpy<2.3' pandas scipy
+      - name: Recompute and validate all scenario indicators, then register privately
+        run: python -u tools/mn_sig_bgri_scenarios.py
