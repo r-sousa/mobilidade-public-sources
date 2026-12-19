@@ -3,7 +3,6 @@ on:
   push:
     branches: [mn-f68-cos2025-refresh-20261219]
     paths:
-      - '.github/workflows/mn-f68-cos2025-refresh.yml'
       - 'tools/mn_f68_cos2025_refresh.py'
   workflow_dispatch:
 permissions:
@@ -14,7 +13,7 @@ concurrency:
 jobs:
   acquire-preserve-register:
     if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-f68-cos2025-refresh-20261219'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
