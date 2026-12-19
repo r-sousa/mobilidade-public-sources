@@ -1,0 +1,28 @@
+name: MN F68 COS2025 nationwide DGT analytical vector tiles
+on:
+  push:
+    branches: [mn-f68-cos2025-refresh-20261219]
+    paths: ['.github/workflows/mn-f68-dgt-ogc-mvt-intake.yml', 'tools/mn_f68_cos2025_tile_intake.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mn-f68-cos2025-refresh
+  cancel-in-progress: false
+jobs:
+  quality-gated-national-intake:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-f68-cos2025-refresh-20261219'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install vector tile and geometry readers
+        run: |
+          python -m pip install --quiet 'mapbox-vector-tile>=2,<3' 'shapely>=2.0,<3' 'pyproj>=3.6,<4'
+          python -m py_compile tools/mn_f68_cos2025_tile_intake.py
+      - name: Validate zoom 11 fidelity and acquire complete official mainland extent, north first, with private checkpoints
+        env:
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python -u tools/mn_f68_cos2025_tile_intake.py
