@@ -1,0 +1,31 @@
+name: F18 road speed profiles — private results
+on:
+  push:
+    branches: [mn-f18-speed-profiles-20261219]
+    paths:
+      - 'tools/mn_f18_speed_profiles.py'
+      - '.github/workflows/mn-f18-speed-profiles.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mn-f18-speed-profiles
+  cancel-in-progress: false
+jobs:
+  enrich:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+      OMP_NUM_THREADS: '2'
+      NUMBA_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install geospatial and routing dependencies
+        run: python -m pip install 'numpy<2.3' scipy 'numba>=0.61' osmium 'shapely>=2.1' pyproj rasterio mapbox-vector-tile
+      - name: Reconstruct baseline, calculate COS contexts and scenario weights, verify and register privately
+        run: python -u tools/mn_f18_speed_profiles.py
