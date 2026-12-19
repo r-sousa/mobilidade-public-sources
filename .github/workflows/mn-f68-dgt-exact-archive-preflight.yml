@@ -1,0 +1,50 @@
+name: MN F68 exact archive gated preflight
+on:
+  push:
+    branches: [mn-f68-cos2025-refresh-20261219]
+    paths: ['.github/workflows/mn-f68-dgt-exact-archive-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mn-f68-cos2025-refresh
+  cancel-in-progress: false
+jobs:
+  archive:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-f68-cos2025-refresh-20261219'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: One byte official archive connectivity preflight (no bulk transfer)
+        id: preflight
+        run: |
+          python -u - <<'PY'
+          import urllib.request, os, time
+          url='https://geo2.dgterritorio.gov.pt/cos/S2/COS2025/COS2025v1-S2-gpkg.zip'
+          try:
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'Range':'bytes=0-0','User-Agent':'Mobilidade Norte F68 source check'}), timeout=25) as r:
+                  b=r.read(1); ok=r.status in (200,206) and len(b)==1 and b==b'P'
+                  print('Archive preflight:',r.status,'Content-Length',r.headers.get('Content-Length'),'Content-Range',r.headers.get('Content-Range'),'first byte correct',ok)
+          except Exception as e:
+              print('Archive connection unavailable:',str(e)[:200]);ok=False
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('available='+str(ok).lower()+'\n')
+          PY
+      - uses: actions/checkout@v5
+        if: steps.preflight.outputs.available == 'true'
+        with:
+          persist-credentials: false
+      - name: Install source-native tools
+        if: steps.preflight.outputs.available == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gdal-bin zip
+          python -m py_compile tools/mn_f68_cos2025_refresh.py
+          sleep 20
+      - name: Acquire and verify exact original, preserve privately and register F68
+        if: steps.preflight.outputs.available == 'true'
+        env:
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python -u tools/mn_f68_cos2025_refresh.py
+      - name: Record no bulk transfer when the preflight cannot connect
+        if: steps.preflight.outputs.available != 'true'
+        run: echo "SOURCE_UNREACHABLE; no bulk download, no private release changes, no catalogue promotion."
