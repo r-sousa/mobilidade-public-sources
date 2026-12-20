@@ -70,29 +70,65 @@ for k,t in b.items():
         for word in tokens(n):nameindex[word].add(k)
 print('Inventory targets:',len(targets),'address variants:',sum(len(v[0]) for v in targets.values()),'targets with distinctive names:',sum(bool(v[1]) for v in targets.values()),flush=True)
 pbf=P/'portugal-latest.osm.pbf'
-headers={}
-for attempt in range(3):
+# Do not mix extracts: first complete valid snapshot wins. A failed transfer is discarded.
+sources=[
+    ('OpenStreetMap France','https://download.openstreetmap.fr/extracts/europe/portugal.osm.pbf','https://download.openstreetmap.fr/extracts/europe/portugal.osm.pbf.md5','https://download.openstreetmap.fr/extracts/europe/portugal.state.txt'),
+    ('BBBike','https://data.bbbike.org/osm/pbf/region/europe/portugal.osm.pbf',None,None),
+    ('Geofabrik','https://download.geofabrik.de/europe/portugal-latest.osm.pbf','https://download.geofabrik.de/europe/portugal-latest.osm.pbf.md5',None)
+]
+def curl(url,output,seconds,headerfile=None):
+    cmd=['curl','--ipv4','--location','--fail','--silent','--show-error','--connect-timeout','20','--max-time',str(seconds),'--user-agent','MobilidadeNorte offline institutional geocoding research','--output',str(output)]
+    if headerfile:cmd+=['--dump-header',str(headerfile)]
+    subprocess.run(cmd+[url],check=True)
+def hdr(p):
+    blocks=re.split(r'\r?\n\r?\n',p.read_text(errors='replace'))
+    last=next((x for x in reversed(blocks) if x.startswith('HTTP/')), '')
+    return dict((key.lower().strip(),value.strip()) for key,value in (line.split(':',1) for line in last.splitlines()[1:] if ':' in line))
+failures=[];source=None
+for i,(provider,url,md5url,stateurl) in enumerate(sources):
+    if i:time.sleep(5)
+    print('Attempting single complete OSM snapshot from',provider,flush=True)
+    hf=P/'download-headers.txt';mf=P/'producer-md5.txt';sf=P/'producer-state.txt'
+    for temp in (pbf,hf,mf,sf):temp.unlink(missing_ok=True)
     try:
-        req=urllib.request.Request(URL,headers={'User-Agent':'Mobilidade Norte offline institutional geocoding research'})
-        with urllib.request.urlopen(req,timeout=90) as f,pbf.open('wb') as o:
-            headers={k:f.headers.get(k) for k in ('Content-Length','Last-Modified','ETag','Content-Type')}
-            assert f.status==200
-            while True:
-                block=f.read(4*1024*1024)
-                if not block:break
-                o.write(block)
-        assert pbf.stat().st_size>100_000_000 and (not headers['Content-Length'] or pbf.stat().st_size==int(headers['Content-Length']))
+        # Metadata and acquisition requests are sequential, with a gap.
+        expected=None
+        if md5url:
+            curl(md5url,mf,35)
+            m=re.search(r'\b[0-9a-fA-F]{32}\b',mf.read_text())
+            if not m:raise ValueError('invalid producer MD5 response')
+            expected=m.group().lower();time.sleep(3)
+        curl(url,pbf,420,hf)
+        headers=hdr(hf)
+        assert pbf.stat().st_size>100_000_000,'extract unexpectedly small'
+        if headers.get('content-length'):assert pbf.stat().st_size==int(headers['content-length']),'incomplete extract'
+        if expected:
+            with pbf.open('rb') as fs:actual=hashlib.file_digest(fs,'md5').hexdigest()
+            assert actual==expected,'producer MD5 mismatch, possibly rotating snapshot'
+        rd=osmium.io.Reader(str(pbf))
+        try:
+            header=rd.header()
+            snapshot=header.get('osmosis_replication_timestamp') or ''
+        finally:rd.close()
+        state=None
+        if stateurl:
+            time.sleep(3)
+            try:
+                curl(stateurl,sf,35)
+                state=sf.read_text()[:1000]
+            except subprocess.CalledProcessError:
+                print('Source state lookup unavailable; retain extract header and HTTP date',flush=True)
+        source={'provider':provider,'url':url,'sha256':sha(pbf),'bytes':pbf.stat().st_size,'http_headers':headers,'replication_timestamp':snapshot,'producer_md5_verified':expected,'producer_state_after_download':state,'attribution':'© OpenStreetMap contributors; ODbL 1.0; '+provider+' extract','prior_download_failures':failures}
         break
-    except Exception:
-        if attempt==2:raise
-        time.sleep(20*(attempt+1))
-with osmium.io.Reader(str(pbf)) as rd:
-    header=rd.header()
-    snapshot=header.get('osmosis_replication_timestamp') or ''
-source={'url':URL,'sha256':sha(pbf),'bytes':pbf.stat().st_size,'http_headers':headers,'replication_timestamp':snapshot,'attribution':'© OpenStreetMap contributors; ODbL 1.0; Geofabrik extract'}
+    except Exception as e:
+        failures.append({'provider':provider,'error':str(e)[:250]})
+        print('OSM snapshot attempt failed:',provider,type(e).__name__,str(e)[:250],flush=True)
+        pbf.unlink(missing_ok=True)
+if source is None:raise RuntimeError('No valid OSM snapshot acquired: '+json.dumps(failures))
 print('OSM snapshot verified',json.dumps(source),flush=True)
 candidates=collections.defaultdict(dict);seen=collections.Counter()
 def lookup(tags):
+    if not any(tags.get(k) for k in ('addr:housenumber','name','official_name','alt_name','short_name','operator','brand')):return '', '', '', set(), set()
     st=street(tags.get('addr:street') or tags.get('addr:place') or '')
     pc=postal(tags.get('addr:postcode',''))
     num=house(tags.get('addr:housenumber',''))
