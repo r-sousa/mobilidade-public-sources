@@ -1,0 +1,23 @@
+name: MN Carta Social expanded OSM owner and address matching
+on:
+  push:
+    branches: [mn-carta-social-bnm-matching-20261220]
+    paths:
+      - 'tools/mn_carta_social_osm_expanded.py'
+      - '.github/workflows/mn-carta-social-osm-expanded.yml'
+permissions:
+  contents: read
+jobs:
+  expanded:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      GH_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install shapely pyproj osmium
+      - run: python -m py_compile tools/mn_carta_social_osm_expanded.py
+      - run: python -u tools/mn_carta_social_osm_expanded.py
