@@ -133,13 +133,41 @@ def query(m,zones,tx):
    allrows.append(rec)
  if len(allrows)!=n or len({r['license_number'] for r in allrows})!=n:raise RuntimeError('LIST_COUNT_OR_LICENSE_RECONCILIATION_FAILED')
  return n,allrows
+def resume():
+ # Immutable terminal checkpoint. Verify exact release asset hash before reuse.
+ tag='mn-infarmed-pharmacies-candidate-50572710371'
+ name='MN-INFARMED-PHARMACIES-CHECKPOINT-0005-031-terminal.zip'
+ rel=json.loads(gh('api',f'repos/{REPO}/releases/tags/{tag}'))
+ asset=next(a for a in rel['assets'] if a['name']==name)
+ p=pathlib.Path('resume.zip')
+ gh('release','download',tag,'--repo',REPO,'--pattern',name,'--output',str(p))
+ digest=hashlib.sha256(p.read_bytes()).hexdigest()
+ assert asset.get('digest')=='sha256:'+digest and p.stat().st_size==asset['size']
+ with zipfile.ZipFile(p) as z:
+  sc=json.loads(z.read('status.json'));old=json.loads(z.read('municipalities.json'));rr=json.loads(z.read('pharmacy_rows.json'));ar=json.loads(z.read('request_receipts.json'))
+ assert sc['municipalities_complete']==20 and len(rr)==102 and len(old)==31
+ ok={s['municipality_code'] for s in old if s['status']=='OK'}
+ assert len(ok)==20 and all(r['municipality_code'] in ok for r in rr)
+ assert len({(r['municipality_code'],r['license_number']) for r in rr})==len(rr)
+ statuses.extend(s for s in old if s['status']=='OK');rows.extend(rr);attempts.extend(ar)
+ save('resume_provenance.json',{'source_release':tag,'source_asset':name,'sha256':digest,'previous_municipalities':old,'reused_successful_municipalities':len(ok),'reused_records':len(rr)})
+ print(json.dumps({'stage':'RESUMED_VERIFIED','completed':len(ok),'records':len(rr),'previous_failure_types':dict(Counter(s.get('error','UNKNOWN') for s in old if s['status']!='OK')),'previous_sha256':digest},ensure_ascii=False),flush=True)
+ return ok
 def main():
- zones=load_boundaries();tx=Transformer.from_crs(4326,3035,always_xy=True);consecutive=0
+ ok=resume();zones=load_boundaries();tx=Transformer.from_crs(4326,3035,always_xy=True);consecutive=0
+ checkpoint('RESUMED_VERIFIED')
  for m in MUNS:
+  if m['municipality_code'] in ok:continue
   try:
    n,a=query(m,zones,tx);rows.extend(a);statuses.append({'municipality_code':m['municipality_code'],'status':'OK','reported_count':n,'detail_failures':sum(r['geographic_qa']=='DETAIL_FAILED' for r in a)});consecutive=0
-  except Exception as e:statuses.append({'municipality_code':m['municipality_code'],'status':'FAILED','error':str(e)});consecutive+=1
+  except Exception as e:
+   err=str(e)[:200];statuses.append({'municipality_code':m['municipality_code'],'status':'FAILED','error':err})
+   print(json.dumps({'stage':'MUNICIPALITY_FAILED','municipality_code':m['municipality_code'],'error':err},ensure_ascii=False),flush=True)
+   # Explicit municipality-specific reconciliation/schema problems must not be interpreted as zero.
+   # Unexplained or transport failures retain a circuit breaker.
+   if any(x in err for x in ('MUNICIPALITY_FIELD_UNRESOLVED','ROW_IDENTITY_CONFLICT','LIST_COUNT_OR_LICENSE_RECONCILIATION_FAILED','SOURCE_RESULT_COUNT_MISSING')):consecutive=0
+   else:consecutive+=1
   checkpoint('ACQUIRING')
   if consecutive>=5:checkpoint('BLOCKED_CONNECTIVITY_OR_SCHEMA',True);raise RuntimeError('Five consecutive municipality failures')
- checkpoint('TERMINAL_QA_CANDIDATE' if all(x['status']=='OK' for x in statuses) else 'TERMINAL_WITH_GAPS',True)
+ checkpoint('TERMINAL_QA_CANDIDATE' if len(statuses)==86 and all(x['status']=='OK' for x in statuses) else 'TERMINAL_WITH_GAPS',True)
 if __name__=='__main__':main()
