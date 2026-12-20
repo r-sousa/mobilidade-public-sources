@@ -1,0 +1,35 @@
+name: MN Carta Social address text recovery and INE BNM source probe
+on:
+  push:
+    branches: [mn-carta-social-address-recovery-20261220]
+    paths:
+      - 'tools/mn_carta_social_address_recovery.py'
+      - 'tools/mn_ine_bnm_probe.py'
+      - '.github/workflows/mn-carta-social-address-recovery.yml'
+permissions:
+  contents: read
+jobs:
+  recover-addresses:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install lxml
+      - run: python -m py_compile tools/mn_carta_social_address_recovery.py
+      - run: python -u tools/mn_carta_social_address_recovery.py
+  probe-ine-bnm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -u tools/mn_ine_bnm_probe.py
