@@ -1,0 +1,29 @@
+name: MN SIG observed section age accessibility
+on:
+  push:
+    branches: [mn-sig-section-age-20261220]
+    paths:
+      - 'tools/mn_sig_section_age.py'
+      - '.github/workflows/mn-sig-section-age.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mn-sig-section-age
+  cancel-in-progress: false
+jobs:
+  indicators:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'numpy<2.3' pandas scipy
+      - run: python -m py_compile tools/mn_sig_section_age.py
+      - run: python -u tools/mn_sig_section_age.py
