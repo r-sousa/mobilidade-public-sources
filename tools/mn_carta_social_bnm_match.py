@@ -65,15 +65,14 @@ members=collections.defaultdict(list)
 for r in d['membership']:members[r['equipment_id']].append(r)
 detail={r['equipment_id']:r for r in d['detail']};mark={r['equipment_id']:r for r in d['markers']}
 assert len(members)==1889
-# Use original official source plus latest available additive address-recovery checkpoint, never overwrite.
-retry={};retry_sha=None
-try:
-    rfile=P/'retry.zip'
-    gh('release','download','mn-carta-social-address-recovery-50574069045','--repo',R,'--pattern','MN-CARTA-SOCIAL-ADDRESS-RECOVERY.zip','--output',str(rfile))
-    retry_sha=sha(rfile)
-    with zipfile.ZipFile(rfile) as f:retry={r['equipment_id']:r for r in json.loads(f.read('detail-retry.json'))}
-except subprocess.CalledProcessError:
-    print('No address-recovery checkpoint available yet; match existing original addresses',flush=True)
+# Completed additive address recovery required. No interim snapshots admitted.
+rfile=P/'retry.zip'
+gh('release','download','mn-carta-social-address-recovery-50574069045','--repo',R,'--pattern','MN-CARTA-SOCIAL-ADDRESS-RECOVERY.zip','--output',str(rfile))
+retry_sha=sha(rfile)
+with zipfile.ZipFile(rfile) as f:
+    retry={r['equipment_id']:r for r in json.loads(f.read('detail-retry.json'))}
+assert len(retry)==352 and all(r.get('fields',{}).get('Morada') for r in retry.values()),'Final recovery checkpoint not complete'
+print('Confirmed final address recovery',len(retry),retry_sha,flush=True)
 # Exact official municipality polygons, not OSM nor approximate centroid.
 caop=P/'caop.geojson';gh('release','download','mn-src-f66-739d9b5aa830c8e6d9d8','--repo',R,'--pattern','features.geojson','--output',str(caop))
 assert sha(caop)=='892c5d7ea10d5d488c21223f74e6b98377d52ae4c6255baca21673e6b0064d38'
@@ -99,6 +98,7 @@ for k,ml in members.items():
     if pc and st:bypostalstreet[pc,st].append(k)
     if pc and num and st:bypostalhouse[pc,num].append(k)
     if pc:postcode_targets[pc].append(k)
+assert sum(bool(t['carta_address']) for t in targets.values())==1889
 print('Institution targets',len(targets),'parsed addresses',sum(bool(t['carta_address']) for t in targets.values()),'street-door keys',len(bykey),flush=True)
 # Public secondary conversion of official INE BNM, not OpenStreetMap. Download once, stream data,
 # persist only matched institutional candidates and aggregate schema/quality evidence.
