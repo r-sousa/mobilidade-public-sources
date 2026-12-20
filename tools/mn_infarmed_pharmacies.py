@@ -15,7 +15,7 @@ MUNS=json.loads(pathlib.Path(__file__).with_name('mn_carta_norte_municipalities.
 P=pathlib.Path('infarmed-output');P.mkdir(exist_ok=True)
 RUN=os.environ.get('GITHUB_RUN_ID','local');TAG='mn-infarmed-pharmacies-candidate-'+RUN
 op=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-last=0;last_cp=0;attempts=[];statuses=[];rows=[]
+last=0;last_cp=0;attempts=[];statuses=[];rows=[];release_ready=False;checkpoint_seq=0
 def norm(x):return re.sub(r'[^a-z0-9]','',unicodedata.normalize('NFKD',str(x)).encode('ascii','ignore').decode().lower())
 def gh(*args):return subprocess.check_output(['gh',*args])
 def get(u,d=None,kind='GET',key=''):
@@ -46,11 +46,40 @@ def checkpoint(stage,force=False):
  if not force and time.time()-last_cp<300:return
  sc={'stage':stage,'municipalities':86,'municipalities_attempted':len(statuses),'municipalities_complete':sum(s['status']=='OK' for s in statuses),'reported_rows_complete_municipalities':sum(s.get('reported_count',0) for s in statuses if s['status']=='OK'),'records':len(rows),'detail_coordinate_rows':sum(r.get('latitude') is not None and r.get('longitude') is not None for r in rows),'geo_qa':dict(Counter(r.get('geographic_qa','NOT_ATTEMPTED') for r in rows)),'requests':len(attempts),'publication_authorized':False,'routing_admission':False,'no_owner_nif_or_technical_director_collected':True}
  for n,v in [('status.json',sc),('municipalities.json',statuses),('pharmacy_rows.json',rows),('request_receipts.json',attempts)]:save(n,v)
- z=pathlib.Path('MN-INFARMED-PHARMACIES-CHECKPOINT.zip')
+ global release_ready,checkpoint_seq
+ checkpoint_seq+=1
+ z=pathlib.Path(f'MN-INFARMED-PHARMACIES-CHECKPOINT-{checkpoint_seq:04d}-{len(statuses):03d}-{"terminal" if force else "interim"}.zip')
  with zipfile.ZipFile(z,'w',zipfile.ZIP_DEFLATED) as a:
   for f in P.glob('*.json'):a.write(f,f.name)
- if last_cp==0:gh('release','create',TAG,'--repo',REPO,'--target',BRANCH,'--prerelease','--title','INFARMED pharmacy acquisition '+RUN,'--notes','Private cumulative candidate checkpoint. No routing or publication admission.')
- gh('release','upload',TAG,str(z),'--repo',REPO,'--clobber');last_cp=time.time();print(json.dumps(sc),flush=True)
+ digest='sha256:'+hashlib.sha256(z.read_bytes()).hexdigest()
+ last_cp=time.time()
+ def release_data():
+  return json.loads(gh('api',f'repos/{REPO}/releases/tags/{TAG}'))
+ for i in range(6):
+  try:
+   if not release_ready:
+    try:release_data()
+    except subprocess.CalledProcessError:
+     gh('release','create',TAG,'--repo',REPO,'--target',BRANCH,'--prerelease','--title','INFARMED pharmacy acquisition '+RUN,'--notes','Private cumulative candidate checkpoints, immutable sequential names. No routing or publication admission.')
+    release_ready=True
+   rel=release_data()
+   assets=[a for a in rel.get('assets',[]) if a.get('name')==z.name]
+   if assets:
+    a=assets[0]
+    if a.get('digest')==digest and a.get('size')==z.stat().st_size:
+     print(json.dumps(sc|{'checkpoint_asset':z.name,'readback':'DIGEST_VERIFIED'}),flush=True);return
+    # Never delete or overwrite an incomplete asset; retry under a unique name.
+    new=z.with_name(z.stem+f'-retry{i}'+z.suffix);z.rename(new);z=new
+   gh('release','upload',TAG,str(z),'--repo',REPO)
+   rel=release_data()
+   a=next(a for a in rel.get('assets',[]) if a.get('name')==z.name)
+   if a.get('digest')!=digest or a.get('size')!=z.stat().st_size:raise RuntimeError('CHECKPOINT_DIGEST_NOT_VERIFIED')
+   print(json.dumps(sc|{'checkpoint_asset':z.name,'readback':'DIGEST_VERIFIED'}),flush=True);return
+  except Exception as e:
+   print(json.dumps({'stage':'PRIVATE_CHECKPOINT_RETRY','attempt':i+1,'error':str(e)[:250]}),flush=True)
+   time.sleep(min(60,5*2**i))
+ print(json.dumps(sc|{'checkpoint_asset':z.name,'readback':'UPLOAD_FAILED_PRESERVED_PREVIOUS_CHECKPOINTS'}),flush=True)
+ if force:raise RuntimeError('FINAL_PRIVATE_CHECKPOINT_UPLOAD_FAILED')
 def query(m,zones,tx):
  code=m['municipality_code'];name=m['municipality'];dist=DIST[code[:2]]
  root=html.fromstring(get(U,kind='FORM',key=code).decode('utf-8'));form=root.xpath('//form[@id="listPharmacyForm"]')[0]
