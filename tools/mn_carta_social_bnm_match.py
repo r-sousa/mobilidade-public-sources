@@ -3,7 +3,7 @@
 Original INE reference date is not verified: no replacement or accessibility admission.
 Only institutional candidate matches persisted; never publish the residential address index.
 """
-import csv,collections,hashlib,io,json,math,os,pathlib,re,subprocess,unicodedata,urllib.request,zipfile
+import csv,collections,hashlib,io,json,math,os,pathlib,re,subprocess,unicodedata,urllib.request,zipfile,difflib,functools
 from shapely import make_valid
 from shapely.geometry import shape,Point
 from shapely.strtree import STRtree
@@ -26,6 +26,23 @@ def street(s):
     a=norm(s).split()
     if a:a[0]=prefix.get(a[0],a[0])
     return ' '.join(a)
+# Conservative normalisation of abbreviations; fuzzy results never admitted automatically.
+titles={'dr':'doutor','dra':'doutora','prof':'professor','profa':'professora','eng':'engenheiro','sta':'santa','sto':'santo','s':'sao','nsa':'nossa','sr':'senhor','sra':'senhora','gen':'general','cap':'capitao','cel':'coronel','alm':'almirante','pe':'padre','pres':'presidente','cmte':'comandante','com':'comandante'}
+articles={'de','do','da','dos','das','e'}
+roadtypes={'rua','avenida','travessa','largo','lugar','estrada','praceta','praca','beco','alameda','caminho','arruamento','acesso','quinta','urbanizacao'}
+def core(s):
+    a=street(s).split()
+    if a and a[0] in roadtypes:a=a[1:]
+    return ' '.join(titles.get(w,w) for w in a if w not in articles)
+@functools.lru_cache(maxsize=16384)
+def score(a,b):
+    a,b=core(a),core(b)
+    if not a or not b:return 0
+    if a==b:return 100
+    if min(len(a),len(b))<5:return 0
+    normal=difflib.SequenceMatcher(None,a,b).ratio()
+    ordered=difflib.SequenceMatcher(None,' '.join(sorted(a.split())),' '.join(sorted(b.split()))).ratio()
+    return round(100*max(normal,ordered),2)
 def house(s):return ''.join(re.findall(r'[a-z0-9]+',norm(s)))
 def postal(s):
     r=re.search(r'(?<!\d)(\d{4})[- ]?(\d{3})(?!\d)',str(s or ''))
@@ -70,7 +87,7 @@ tree=STRtree(geom);tr=Transformer.from_crs(4326,3763,always_xy=True)
 def municipality(lon,lat):
     ix=tree.query(Point(lon,lat),predicate='covered_by')
     return {codes[int(i)] for i in ix}
-targets={};bykey=collections.defaultdict(list);bypostalstreet=collections.defaultdict(list);postcode_targets=collections.defaultdict(list)
+targets={};bykey=collections.defaultdict(list);bypostalstreet=collections.defaultdict(list);postcode_targets=collections.defaultdict(list);bypostalhouse=collections.defaultdict(list)
 for k,ml in members.items():
     old=detail[k];rr=retry.get(k,{}); fs=rr.get('fields',{}) if rr.get('fields',{}).get('Morada') else old.get('fields',{})
     adj=bool(rr.get('fields',{}).get('Morada'))
@@ -80,6 +97,7 @@ for k,ml in members.items():
     targets[k]=t
     if st and num:bykey[st,num].append(k)
     if pc and st:bypostalstreet[pc,st].append(k)
+    if pc and num and st:bypostalhouse[pc,num].append(k)
     if pc:postcode_targets[pc].append(k)
 print('Institution targets',len(targets),'parsed addresses',sum(bool(t['carta_address']) for t in targets.values()),'street-door keys',len(bykey),flush=True)
 # Public secondary conversion of official INE BNM, not OpenStreetMap. Download once, stream data,
@@ -95,7 +113,7 @@ with urllib.request.urlopen(req,timeout=60) as f,src.open('wb') as o:
         o.write(b)
 assert src.stat().st_size==132922468,src.stat().st_size
 sourcehash=sha(src);assert sourcehash=='6fe01d52f3bff30979b66c8b3013f108b262c0473cf562940c5571f3fc65f743';print('Secondary conversion verified size',src.stat().st_size,sourcehash,flush=True)
-exact=collections.defaultdict(set);conflict=collections.defaultdict(set);street_hits=collections.Counter();postcode_hits=collections.Counter();scanned=0;bad=0;source_fields=[]
+exact=collections.defaultdict(set);conflict=collections.defaultdict(set);street_hits=collections.Counter();postcode_hits=collections.Counter();scanned=0;bad=0;source_fields=[];fuzzy=collections.defaultdict(dict)
 with zipfile.ZipFile(src) as f:
     files=[n for n in f.namelist() if n.rsplit('/',1)[-1]=='pt_addresses.csv' and not n.startswith('__MACOSX/')];assert len(files)==1,files
     with f.open(files[0]) as p:
@@ -108,7 +126,9 @@ with zipfile.ZipFile(src) as f:
                 for k in postcode_targets[pc]:postcode_hits[k]+=1
             for k in bypostalstreet.get((pc,st),[]):street_hits[k]+=1
             hits=bykey.get((st,num),())
-            if not hits:continue
+            fzh=[(k,score(targets[k]['normalized_street'],st)) for k in bypostalhouse.get((pc,num),()) if st!=targets[k]['normalized_street']]
+            fzh=[(k,v) for k,v in fzh if v>=65]
+            if not hits and not fzh:continue
             try:
                 lon=float(row[fieldmap['lon']]);lat=float(row[fieldmap['lat']])
                 if not (-10<=lon<=-6 and 36<=lat<=43):bad+=1;continue
@@ -124,6 +144,12 @@ with zipfile.ZipFile(src) as f:
                     if len(conflict[k])<200:conflict[k].add(q)
                 else:
                     if len(exact[k])<200:exact[k].add(q)
+            for k,v in fzh:
+                t=targets[k]
+                if not mos.intersection(t['declared_municipality_codes']):continue
+                q=(round(lon,7),round(lat,7),pc,city)
+                x=fuzzy[k].setdefault(st,[v,set()])
+                if len(x[1])<200:x[1].add(q)
 print('Address conversion rows scanned',scanned,'exact street/door candidates',len(exact),flush=True)
 output=[]
 def distance(a,b):
@@ -132,7 +158,31 @@ for k,t in targets.items():
     q=sorted(exact[k]);xy=sorted({(a[0],a[1]) for a in q});t.update(qualified_candidate_points=len(xy),postcode_mismatch_candidate_points=len({(c[0],c[1]) for c in conflict[k]}),postcode_street_source_rows=street_hits[k],postcode_source_rows=postcode_hits[k],coordinate_replacement_authorized=False)
     if not t['carta_address']:status='NO_OFFICIAL_ADDRESS'
     elif not t['door_number']:status='STREET_OR_POSTCODE_ONLY' if street_hits[k] or postcode_hits[k] else 'NO_NUMBER_UNMATCHED'
-    elif not xy:status='POSTCODE_CONFLICT' if conflict[k] else 'EXACT_STREET_DOOR_NO_MATCH'
+    elif not xy:
+        status='POSTCODE_CONFLICT' if conflict[k] else 'EXACT_STREET_DOOR_NO_MATCH'
+        ranked=sorted(fuzzy[k].items(),key=lambda x:(-x[1][0],x[0]))
+        if ranked:
+            top,(v,qq)=ranked[0]
+            nxt=next((x[1][0] for x in ranked[1:] if core(x[0])!=core(top)),0)
+            t.update(fuzzy_best_street=top,fuzzy_street_score=v,fuzzy_distinct_runnerup_score=nxt)
+            # Merge only aliases with identical normalised substantive street name.
+            qq=set(qq)
+            for ss,(sv,sq) in ranked[1:]:
+                if core(ss)==core(top):qq.update(sq)
+            fxy=sorted({(x[0],x[1]) for x in qq})
+            if len(fxy)>100 or not fxy:
+                status='FUZZY_STREET_AMBIGUOUS'
+            else:
+                span=max((distance(a,b) for a in fxy for b in fxy),default=0)
+                t.update(fuzzy_candidate_points=len(fxy),fuzzy_candidate_cluster_span_m=round(span,2))
+                if v>=85 and v-nxt>=8 and span<=25:
+                    c=min(fxy,key=lambda a:sum(distance(a,b) for b in fxy));status='FUZZY_STREET_ADDRESS_POINT_CANDIDATE'
+                    t.update(candidate_longitude=c[0],candidate_latitude=c[1],candidate_city_labels=sorted({a[3] for a in qq}),candidate_source='INE_BNM_SECONDARY_CONVERSION_POSTCODE_DOOR_MUNICIPALITY_EXACT_STREET_FUZZY_REFERENCE_DATE_UNVERIFIED')
+                    if t['official_marker_longitude'] is not None and t['official_marker_latitude'] is not None:
+                        dist=distance((float(t['official_marker_longitude']),float(t['official_marker_latitude'])),c);t['distance_to_official_marker_m']=round(dist,2)
+                        t['marker_concordance']='WITHIN_100M' if dist<=100 else '100_TO_1000M_REVIEW' if dist<=1000 else 'OVER_1KM_CONFLICT'
+                    else:t['marker_concordance']='NO_OFFICIAL_MARKER'
+                else:status='FUZZY_STREET_AMBIGUOUS_OR_LOW_SCORE'
     elif len(xy)>100:status='AMBIGUOUS_MULTIPLE_POINTS'
     else:
         span=max((distance(a,b) for a in xy for b in xy),default=0)
@@ -146,7 +196,7 @@ for k,t in targets.items():
                 t['marker_concordance']='WITHIN_100M' if dist<=100 else '100_TO_1000M_REVIEW' if dist<=1000 else 'OVER_1KM_CONFLICT'
             else:t['marker_concordance']='NO_OFFICIAL_MARKER'
     t['match_status']=status;output.append(t)
-s=dict(state='SECONDARY_ADDRESS_MATCH_QA_CANDIDATE_ONLY',equipment=len(targets),addresses=sum(bool(t['carta_address']) for t in output),parsed_door_numbers=sum(bool(t['door_number']) for t in output),match_status=dict(collections.Counter(t['match_status'] for t in output)),marker_concordance=dict(collections.Counter(t.get('marker_concordance','NO_POINT_MATCH') for t in output)),converted_source_url=URL,converted_source_retrieved_bytes=src.stat().st_size,converted_source_sha256=sourcehash,converted_source_headers=headers,converted_source_metadata='https://github.com/openaddresses/openaddresses/blob/master/sources/pt/countrywide.json',primary_producer='INE Base Nacional de Moradas CC BY 4.0',primary_reference_date_verified=False,conversion_date='2026-02-23 (hosted object date; not source reference date)',address_rows_scanned=scanned,source_fields=source_fields,malformed_matched_coordinate_rows=bad,carta_original_tag='mn-carta-social-candidate-50543487957',address_retry_snapshot_sha256=retry_sha,official_coordinates_replaced=False,routing_admission=False,publication_authorized=False)
+s=dict(state='SECONDARY_ADDRESS_MATCH_QA_CANDIDATE_ONLY',fuzzy_method='Exact postcode, door number, CAOP municipality; street score >=85, next distinct street margin >=8 and candidate cluster diameter <=25m; review only',equipment=len(targets),addresses=sum(bool(t['carta_address']) for t in output),parsed_door_numbers=sum(bool(t['door_number']) for t in output),match_status=dict(collections.Counter(t['match_status'] for t in output)),marker_concordance=dict(collections.Counter(t.get('marker_concordance','NO_POINT_MATCH') for t in output)),converted_source_url=URL,converted_source_retrieved_bytes=src.stat().st_size,converted_source_sha256=sourcehash,converted_source_headers=headers,converted_source_metadata='https://github.com/openaddresses/openaddresses/blob/master/sources/pt/countrywide.json',primary_producer='INE Base Nacional de Moradas CC BY 4.0',primary_reference_date_verified=False,conversion_date='2026-02-23 (hosted object date; not source reference date)',address_rows_scanned=scanned,source_fields=source_fields,malformed_matched_coordinate_rows=bad,carta_original_tag='mn-carta-social-candidate-50543487957',address_retry_snapshot_sha256=retry_sha,official_coordinates_replaced=False,routing_admission=False,publication_authorized=False)
 js(P/'summary.json',s);js(P/'institutional-address-candidates.json',output)
 bundle=P/'MN-CARTA-SOCIAL-BNM-MATCH.zip'
 with zipfile.ZipFile(bundle,'w',zipfile.ZIP_DEFLATED) as z:
