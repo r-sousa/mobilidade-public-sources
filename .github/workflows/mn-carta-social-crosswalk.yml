@@ -1,0 +1,21 @@
+name: MN Carta Social coordinate discrepancy cross-reference
+on:
+  push:
+    branches: [mn-carta-social-bnm-matching-20261220]
+    paths:
+      - 'tools/mn_carta_social_crosswalk.py'
+      - '.github/workflows/mn-carta-social-crosswalk.yml'
+permissions:
+  contents: read
+jobs:
+  crosswalk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -u tools/mn_carta_social_crosswalk.py
