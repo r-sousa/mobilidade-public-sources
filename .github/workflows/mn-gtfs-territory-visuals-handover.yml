@@ -1,0 +1,19 @@
+name: MN stop territory Visuals Catalogue handover QA
+on:
+  push:
+    branches: [mn-gtfs-territory-visuals-handover-20261220]
+    paths: ['tools/mn_gtfs_territory_visuals_handover.py', '.github/workflows/mn-gtfs-territory-visuals-handover.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -u tools/mn_gtfs_territory_visuals_handover.py
