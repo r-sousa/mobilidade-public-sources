@@ -30,7 +30,7 @@ def read(z,m,prefix):
  assert len(d)==69338 and d.bgri2021.is_unique
  return d
 def make_origins(d):
- assert d.bgri2021.str.fullmatch(r'\d{11}').all()
+ assert d.bgri2021.str.len().eq(11).all(),d.bgri2021.str.len().value_counts().to_dict()
  d=d.copy();d['section_id']=d.bgri2021.str[:9]
  assert d.section_id.nunique()==3493 and d.population_2021.sum()==3586586
  assert (d.section_id.str[:4]==d.municipality_code).all()
@@ -46,7 +46,14 @@ def make_origins(d):
   row.update({c:int(g[c].sum()) for c in b.AGES.values()});mapping[ix]=len(s);s.append(row)
  assert (mapping>=0).all()
  sec=pd.DataFrame(s);assert sec.population_2021.sum()==3586586
- save(sec.drop(columns='representative_index'),'section_representatives.csv.gz')
+ # Cross-check the native acquired section archive; join observed age counts only at their original level.
+ receipt=json.loads(b.raw('statistics/source-sets/F67/representations/2021-sections-norte/acquisition-receipt.json','18edef713400f64975a33c447848eb470b03e315'))
+ aa=next(a for a in receipt['release_assets'] if a['name'].endswith('.csv.gz'));fp=b.get_release(receipt['release_tag'],aa['name'],aa)
+ q=pd.read_csv(fp,dtype={'section_id':str,'DTMN21':str,'DTMNFR21':str,'SECNUM21':str})
+ assert q.section_id.is_unique and set(q.section_id)==set(sec.section_id)
+ qq=sec.merge(q.drop(columns=['DTMN21','DTMNFR21','SECNUM21']),on='section_id',validate='one_to_one')
+ for a,c in [('N_INDIVIDUOS','population_2021'),('N_INDIVIDUOS_0A14','population_0_14'),('N_INDIVIDUOS_65_OU_MAIS','population_65plus')]:assert (qq[a]==qq[c]).all(),a
+ save(qq.drop(columns='representative_index'),'section_representatives.csv.gz')
  return d,sec,mapping
 def test(d,sec,mp,sc,svc,t,summary,thresholds,diagnostics):
  rep=t[sec.representative_index.to_numpy()];pred=rep[mp]
@@ -107,7 +114,7 @@ def main():
   n.loc[idx,'municipalities_abs_delta_gt_2pp']=int((z.delta_pp.abs()>2).sum());n.loc[idx,'municipalities_abs_delta_gt_5pp']=int((z.delta_pp.abs()>5).sum());n.loc[idx,'worst_municipality_abs_delta_pp']=float(z.delta_pp.abs().max())
   z=g[(g.service==r.service)&(g.scenario==r.scenario)];n.loc[idx,'sections_straddling_threshold']=int(z['straddles_'+str(int(r.threshold_minutes))].sum())
  save(n,'norte_principal_threshold_suitability.csv')
- qa={'status':'BENCHMARK_COMPLETED_NO_DEMOGRAPHIC_INTERPOLATION','population':3586586,'subsections':len(base),'sections':len(sec),'inhabited_sections':int((sec.population_2021>0).sum()),'representative_method':'Existing inhabited subsection origin nearest total-population-weighted section centre; zero-population section nearest unweighted centre. Same fixed representative for all networks and scenarios. No new routing or age-location estimation.','median_subsections_per_section':float(sec.subsections.median()),'max_subsections_per_section':int(sec.subsections.max()),'population_weighted_mean_origin_distance_m':float(np.average(sec.mean_population_distance_m.fillna(0),weights=sec.population_2021)),'median_section_max_inhabited_distance_m':float(sec.max_inhabited_distance_m.median()),'p90_section_max_inhabited_distance_m':float(sec.max_inhabited_distance_m.quantile(.9)),'summary_rows':len(a),'threshold_rows':len(t),'section_diagnostic_rows':len(g),'inputs':inputs,'thresholds_assessment_assumptions':'Principal CSP/schools/ISCED2/ISCED3 15 min, urgency/citizen 30 min; all 5/10/15/30/45/60 computed. Exploratory municipal error flags at 2 and 5 pp not formal acceptance limits.','native_section_dataset_required_for_detailed_age_analysis':True,'public_delivery_authorized':False}
+ qa={'status':'BENCHMARK_COMPLETED_NO_DEMOGRAPHIC_INTERPOLATION','population':3586586,'subsections':len(base),'sections':len(sec),'inhabited_sections':int((sec.population_2021>0).sum()),'representative_method':'Existing inhabited subsection origin nearest total-population-weighted section centre; zero-population section nearest unweighted centre. Same fixed representative for all networks and scenarios. No new routing or age-location estimation.','median_subsections_per_section':float(sec.subsections.median()),'max_subsections_per_section':int(sec.subsections.max()),'population_weighted_mean_origin_distance_m':float(np.average(sec.mean_population_distance_m.fillna(0),weights=sec.population_2021)),'median_section_max_inhabited_distance_m':float(sec.max_inhabited_distance_m.median()),'p90_section_max_inhabited_distance_m':float(sec.max_inhabited_distance_m.quantile(.9)),'summary_rows':len(a),'threshold_rows':len(t),'section_diagnostic_rows':len(g),'inputs':inputs,'thresholds_assessment_assumptions':'Principal CSP/schools/ISCED2/ISCED3 15 min, urgency/citizen 30 min; all 5/10/15/30/45/60 computed. Exploratory municipal error flags at 2 and 5 pp not formal acceptance limits.','native_section_source_receipt':'statistics/source-sets/F67/representations/2021-sections-norte/acquisition-receipt.json','native_section_source_pin':'18edef713400f64975a33c447848eb470b03e315','native_age_counts_joined_only_at_section_level':True,'native_section_key_and_three_common_age_counts_exact':'PASS','public_delivery_authorized':False}
  write('qa.json',qa);print('QA '+json.dumps(qa),flush=True)
  print('REGIONAL_B '+n[n.scenario=='B'][['service','threshold_minutes','subsection_pct_le','section_pct_le','delta_pp','disagreement_pct','mae_minutes','p90_abs_error_minutes','class_agreement_pct','municipalities_abs_delta_gt_2pp','municipalities_abs_delta_gt_5pp','worst_municipality_abs_delta_pp','sections_straddling_threshold']].to_json(orient='records'),flush=True)
  (OUT/'README.md').write_text('# BGRI 2021 section spatial suitability — internal benchmark\n\nNo age demographic interpolation. Compare a fixed inhabited subsection representative of each statistical section with all 69,338 observed subsection origins using the existing road-access estimates, total and broad official ages only. Does not claim detailed age accessibility below the section level. Report all differences including coverage, timing, classification, local errors and threshold-straddling. A representative is an approximation to access at section resolution, not demographic allocation.\n')
