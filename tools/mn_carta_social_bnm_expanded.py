@@ -157,13 +157,14 @@ for k in sorted(targets,key=lambda k:(0 if q[k]['geographic_qa']=='COORDINATE_CO
             row['distance_to_osm_candidate_m']=distance(c,point(op.get('longitude'),op.get('latitude')))
             row['distance_to_original_marker_m']=distance(c,point(b[k].get('official_marker_longitude'),b[k].get('official_marker_latitude')))
     row['status']=status
-    row['address_candidate_only']=status.endswith('_CANDIDATE')
+    row['address_candidate_only']=status in {'EXACT_EXPANDED_STREET_DOOR_POSTCODE_CANDIDATE','HIGH_SIMILARITY_EXPANDED_STREET_DOOR_POSTCODE_CANDIDATE','EXACT_EXPANDED_STREET_DOOR_NO_POSTCODE_CANDIDATE'} and row.get('candidate_wgs84') is not None
     row['official_coordinates_replaced']=False
     byprior[row['prior_geographic_qa']][status]+=1;byosm[row['prior_osm_status']][status]+=1
     results.append(row)
 assert len(results)==1653
 strong=[r for r in results if r['address_candidate_only']]
+assert all(r.get('candidate_wgs84') for r in strong) and not any(r['address_candidate_only'] for r in results if r['status']=='NO_NEW_CANDIDATE')
 summary={'state':'BNM_EXPANDED_CANDIDATE_QA_COMPLETE','targets':len(results),'original_BNM_candidates_unchanged':236,'source_sha256':sha(src),'source_reference_date_verified':False,'rows_scanned':scanned,'malformed_candidate_rows':bad,'status':dict(collections.Counter(r['status'] for r in results)),'by_original_geographic_qa':{k:dict(v) for k,v in byprior.items()},'by_previous_osm_status':{k:dict(v) for k,v in byosm.items()},'new_strict_address_candidates':len(strong),'new_strict_candidates_previously_no_strong_osm':sum(r['prior_osm_status']!='ADDRESS_OR_NAME_ADDRESS_CANDIDATE' for r in strong),'new_strict_candidates_osm_corrob_within100m':sum(r['prior_osm_status']=='ADDRESS_OR_NAME_ADDRESS_CANDIDATE' and r.get('distance_to_osm_candidate_m') is not None and r['distance_to_osm_candidate_m']<=100 for r in strong),'inputs_sha256':h,'official_coordinates_replaced':False,'routing_admission':False,'note':'Postcode-door-only, conflicting postcode, and street-only clusters are review clues, not precise geocodes.'}
 write('expanded-bnm-candidates.json',results);write('summary.json',summary)
 print(json.dumps(summary,ensure_ascii=False),flush=True)
-publish('mn-carta-social-bnm-expanded-'+os.environ['GITHUB_RUN_ID'],'Carta Social expanded BNM address candidate review',['expanded-bnm-candidates.json','summary.json'],'Private: same pinned secondary INE conversion; candidate-only, no OSM mixing, no source modification or routing admission.')
+publish('mn-carta-social-bnm-expanded-'+os.environ['GITHUB_RUN_ID'],'Carta Social expanded BNM address candidate review',['expanded-bnm-candidates.json','summary.json'],'Supersedes run 50613052821 (invalid summary/row flag due NO_NEW_CANDIDATE suffix classification; do not use that output). Private: same pinned secondary INE conversion; candidate-only, no OSM mixing, no source modification or routing admission.')
