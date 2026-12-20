@@ -94,10 +94,10 @@ with urllib.request.urlopen(req,timeout=60) as f,src.open('wb') as o:
         if not b:break
         o.write(b)
 assert src.stat().st_size==132922468,src.stat().st_size
-sourcehash=sha(src);print('Secondary conversion verified size',src.stat().st_size,sourcehash,flush=True)
+sourcehash=sha(src);assert sourcehash=='6fe01d52f3bff30979b66c8b3013f108b262c0473cf562940c5571f3fc65f743';print('Secondary conversion verified size',src.stat().st_size,sourcehash,flush=True)
 exact=collections.defaultdict(set);conflict=collections.defaultdict(set);street_hits=collections.Counter();postcode_hits=collections.Counter();scanned=0;bad=0;source_fields=[]
 with zipfile.ZipFile(src) as f:
-    files=[n for n in f.namelist() if n.lower().endswith('.csv')];assert len(files)==1,files
+    files=[n for n in f.namelist() if n.rsplit('/',1)[-1]=='pt_addresses.csv' and not n.startswith('__MACOSX/')];assert len(files)==1,files
     with f.open(files[0]) as p:
         reader=csv.DictReader(io.TextIOWrapper(p,encoding='utf-8-sig',newline=''));source_fields=reader.fieldnames
         fieldmap={k.lower():k for k in source_fields};assert {'street','house','postcode','lat','lon'}<=set(fieldmap),source_fields
