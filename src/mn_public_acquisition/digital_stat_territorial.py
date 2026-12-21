@@ -66,6 +66,7 @@ def infer_reference(data,name,kind):
     out={};profiles=[];conflicts=[]
     for sheet,rowiter in all_rows(data,name):
       if kind.startswith('LAU') and norm(sheet) not in ('pt','portugal'):continue
+      if kind.startswith('DGT') and 'municip' not in norm(sheet):continue
       header=None;indexes={};local={};n=0;sample=[];parish_codes=set();raw_codes=[]
       for row in rowiter:
         n+=1
@@ -74,12 +75,12 @@ def infer_reference(data,name,kind):
           if n>25:break
           hh=[compact(x) for x in row]
           def choose(pred):return next((i for i,h in enumerate(hh) if pred(h)),None)
-          mi=choose(lambda h:h in ('laucod','laucode','lauid','lau','lau2code','natcode','dtmn','dtmnfr','dicofre','codigoconcelho','codmunicipio','codigomunicipio','codconcelho','codigomunicipal','codigo'))
-          ni=choose(lambda h:h in ('nuts3','nutsiii','nuts3code','nutsiiicode','codigonutsiii','codnutsiii','nuts32024','nuts32021','nuts2024','nuts2021') or ('nuts3' in h and 'name' not in h and 'label' not in h))
-          mn=choose(lambda h:h in ('launame','launameen','launamenational','launamelatin','lau2name','municipio','concelho','nomemunicipio','nomeconcelho','nomelau','name'))
+          mi=choose(lambda h:h in ('laucod','laucode','lauid','lau','lau2code','natcode','dtmn','dico','dtmnfr','dicofre','codigoconcelho','codmunicipio','codigomunicipio','codconcelho','codigomunicipal','codigo'))
+          ni=choose(lambda h:h in ('nuts3cod','nuts3','nutsiii','nuts3code','nutsiiicode','codigonutsiii','codnutsiii','nuts32024','nuts32021','nuts2024','nuts2021') or ('nuts3' in h and 'name' not in h and 'label' not in h and 'dsg' not in h))
+          mn=choose(lambda h:h in ('launame','launameen','launamenational','launamelatin','lau2name','municipiodsg','designacaomunicipio','municipio','concelho','nomemunicipio','nomeconcelho','nomelau','name'))
           # DGT table often has code and name columns, or labels only. Preserve both for QA.
-          n2=choose(lambda h:h in ('nutsii','nuts2','nome nuts ii','nuts2name','nutsiinome','nuts2label'))
-          n3n=choose(lambda h:h in ('nuts3name','nutsiiinome','nuts3label','nomenutsiii','nomenuts3'))
+          n2=choose(lambda h:h in ('nuts2dsg','nutsii','nuts2','nome nuts ii','nuts2name','nutsiinome','nuts2label'))
+          n3n=choose(lambda h:h in ('nuts3dsg','nuts3name','nutsiiinome','nuts3label','nomenutsiii','nomenuts3'))
           cc=choose(lambda h:h in ('cntrcode','countrycode','country','countryid','cntrid'))
           if mi is not None and (ni is not None or mn is not None) and (mn is not None or 'pt'==norm(sheet) or 'portugal' in norm(sheet) or cc is not None):
               header=hh;indexes={'mun':mi,'n3':ni,'name':mn,'n2':n2,'n3name':n3n,'country':cc}
@@ -195,22 +196,25 @@ def check(work):
             rr=mm.get(m)
             if rr is None:join[(yr,ref)]['code_missing']+=1;continue
             join[(yr,ref)]['code_matched']+=1
-            if rr['name'] and norm(rr['name'])==norm(label):join[(yr,ref)]['name_matches']+=1
+            if rr['name'] and compact(rr['name'])==compact(label):join[(yr,ref)]['name_matches']+=1
             elif rr['name']:join[(yr,ref)]['name_mismatch']+=1
             if rr['nuts3']:
               if codes[2]==rr['nuts3']:join[(yr,ref)]['nuts3_matches']+=1
+              elif not codes[2]:join[(yr,ref)]['nuts3_source_blank']+=1
               else:
                 join[(yr,ref)]['nuts3_mismatch']+=1
                 t=(m,codes[2],rr['nuts3'])
                 if len(mismatches[ref])<25 and t not in mismatches[ref]:mismatches[ref].append(t)
             if rr['nuts2'] and codes[1]==rr['nuts2']:join[(yr,ref)]['nuts2_matches']+=1
+            elif rr['nuts2'] and not codes[1]:join[(yr,ref)]['nuts2_source_blank']+=1
+            elif rr['nuts2']:join[(yr,ref)]['nuts2_mismatch']+=1
             if rr['nuts2_label'] and norm(rr['nuts2_label'])==norm(labels[1]):join[(yr,ref)]['nuts2_label_matches']+=1
             if rr['nuts3_label'] and norm(rr['nuts3_label'])==norm(labels[2]):join[(yr,ref)]['nuts3_label_matches']+=1
           map_rows.add((cd,yr,m,label,*codes,*labels))
         elif m and not aggregate_label(rawm) and not aggregate_label(label):
           grain='municipality_unverified_code';unmatched.add((rawm,label))
         elif aggregate_label(rawm) or aggregate_label(label):
-          active=[i+1 for i,(c,l) in enumerate(zip(codes,labels)) if c and not aggregate_label(l)]
+          active=[i+1 for i,(c,l) in enumerate(zip(codes,labels)) if c and (not aggregate_label(l) or (i==0 and c=='PT1' and norm(l)=='continente'))]
           grain='nuts'+str(max(active))+'_aggregate' if active else 'national_or_unspecified_aggregate'
           territorial=tuple([*codes,*labels])
           territorials[grain].add(territorial)
