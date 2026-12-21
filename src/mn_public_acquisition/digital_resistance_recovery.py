@@ -291,7 +291,7 @@ def anacom_reports(work):
     info['state']='TABLE_CANDIDATES_NEED_SEMANTIC_QA' if assets else 'HOLD_TABLE_EXTRACTION'
     assets.append(receipt(work,'anacom-alt-reports',info,'https://anacom.pt/'));return assets,info
 
-def stat_open(work):
+def stat_open(work,only=None):
     # Seven exact CSV download links observed in public STAT.ANACOM open data UI.
     import unicodedata
     root='https://stat.anacom.pt/_api/cr8db_stat_popupfileses('
@@ -309,6 +309,7 @@ def stat_open(work):
     assets=[]
     def norm(s):return ''.join(c for c in unicodedata.normalize('NFKD',str(s).casefold()) if not unicodedata.combining(c)).strip()
     for code,label,uid,modified,category in cases:
+      if only and code!=only:continue
       url=root+uid+')/cr8db_file/$value'
       item={'indicator_code':code,'label':label,'portal_category':category,'portal_last_modified':modified,'source_url':url}
       try:
@@ -329,9 +330,13 @@ def stat_open(work):
         if b.startswith(b'PK\x03\x04'):
           with zipfile.ZipFile(io.BytesIO(b)) as z:
             files=[f for f in z.infolist() if not f.is_dir() and f.filename.lower().endswith('.csv')]
-            if len(files)!=1 or files[0].file_size>12_000_000 or files[0].flag_bits&1:raise RuntimeError('no_single_bounded_csv_in_zip')
-            item['archive_member']=files[0].filename
-            b=z.read(files[0])
+            item['archive_csv_members']=[{'name':f.filename,'bytes':f.file_size} for f in files][:30]
+            exact=[f for f in files if Path(f.filename).name.casefold()==(code+'_CSV_PT.csv').casefold()]
+            selected=exact[0] if len(exact)==1 else files[0] if len(files)==1 else None
+            bound=50_000_000 if code=='IndI_P002' else 12_000_000
+            if selected is None or selected.file_size>bound or selected.flag_bits&1:raise RuntimeError('no_safe_bounded_portuguese_csv_in_zip')
+            item['archive_member']=selected.filename
+            b=z.read(selected)
         if b.lstrip().startswith(b'<'):raise RuntimeError('html_or_xml_not_an_authorized_file_download')
         t=None;enc=None
         for e in ('utf-8-sig','utf-16','utf-16-le','utf-16-be','cp1252'):
@@ -371,7 +376,7 @@ def stat_open(work):
         assets.append(write_asset(work,'stat-anacom-'+code+'__producer-export.csv',b,u,'CSV','source_native_public_statistics',prof))
       except Exception as e:item.update({'state':'HOLD','error':failure(e)})
       info['results'].append(item)
-    info['datasets_acquired']=len(assets);info['state']='ACQUIRED_VALIDATED' if len(assets)==len(cases) else ('ACQUIRED_PARTIAL' if assets else 'HOLD_OPEN_CSV')
+    info['datasets_acquired']=len(assets);info['state']='ACQUIRED_VALIDATED' if len(assets)==(1 if only else len(cases)) else ('ACQUIRED_PARTIAL' if assets else 'HOLD_OPEN_CSV')
     assets.append(receipt(work,'stat-anacom-open',info,portal));return assets,info
 
 
@@ -379,7 +384,7 @@ def main(batch):
     token=os.environ.get('MN_PRIVATE_SINK_TOKEN','')
     if not token or req('GET',f'{API}/repos/{REPO}',token).json().get('private') is not True:raise RuntimeError('private_sink_unavailable')
     if batch=='readback':return copy_private_manifests()
-    calls={'ipic':ipic,'desi':desi,'icnf':icnf,'geo-fixed':lambda w:geo(w,'geo-fixed'),'geo-mobile':lambda w:geo(w,'geo-mobile'),'geo-satellite':lambda w:geo(w,'geo-satellite'),'anacom-reports':anacom_reports,'stat-open':stat_open}
+    calls={'ipic':ipic,'desi':desi,'icnf':icnf,'geo-fixed':lambda w:geo(w,'geo-fixed'),'geo-mobile':lambda w:geo(w,'geo-mobile'),'geo-satellite':lambda w:geo(w,'geo-satellite'),'anacom-reports':anacom_reports,'stat-open':stat_open,'stat-coverage':lambda w:stat_open(w,'IndI_P002')}
     if batch not in calls:raise RuntimeError('invalid_batch')
     with tempfile.TemporaryDirectory(prefix='mn-resistance-') as tmp:
       work=Path(tmp);assets,info=calls[batch](work)
