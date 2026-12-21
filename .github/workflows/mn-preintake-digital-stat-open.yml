@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        batch: [stat-open]
+        batch: [stat-coverage]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,3 +51,5 @@ jobs:
         run: python -m mn_public_acquisition.digital_resistance_recovery readback
 
 # Confirm actual content format and handle ordinary CSV archives, without bypassing restrictions.
+
+# Retry only the residual coverage-rate CSV; do not reacquire verified series.
