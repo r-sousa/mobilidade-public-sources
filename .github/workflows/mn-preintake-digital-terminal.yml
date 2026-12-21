@@ -1,0 +1,48 @@
+name: MN preintake terminal technical checks
+on:
+  push:
+    branches: [mn-preintake-digital-20261221]
+    paths: ['.github/workflows/mn-preintake-digital-terminal.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-preintake-digital-20261221'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [attendance-0, attendance-1, attendance-2, attendance-3, qa-euro, qa-ine, qa-service,caop-2025]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt defusedxml==0.7.1 shapely==2.1.2
+      - name: Bounded aggregate check and private preservation
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python -m mn_public_acquisition.digital_terminal ${{ matrix.job }}
+  readback:
+    if: always() && github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-preintake-digital-20261221'
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt defusedxml==0.7.1 shapely==2.1.2
+      - name: Private manifest reconciliation
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python -m mn_public_acquisition.digital_terminal readback
