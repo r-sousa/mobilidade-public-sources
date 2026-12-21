@@ -249,6 +249,61 @@ def eubook(code,url,work):
         "source_url":url,"rights":"Commission-public download; internal preservation only; check study-specific third-party reuse terms before redistribution",
         "scope":"complete published workbook/archive; no inference of regionality beyond source sheets","validation":"PASS_NATIVE_STRUCTURED_DOWNLOAD"}
 
+
+def probe_receipt(code,work,receipt):
+    p=work/"probe-receipt.json";p.write_text(json.dumps(receipt,ensure_ascii=False,indent=2)+"\n")
+    return [{"path":p.name,"name":p.name,"sha256":sha256(p),"bytes":p.stat().st_size,"format":"JSON",
+             "source_url":receipt["url"],"role":"technical_metadata","asset_name":safe(code)+"__probe.json",
+             "profile":{"format":"JSON","technical_receipt":True},"_path":str(p)}],{
+        "product_key":"preflight::"+code,"state":receipt["state"],"url":receipt["url"],"scope":"technical evidence only; no source payload retained"}
+def pdf_probe(code,url,work):
+    # Public aggregate reports; validate format and identify table-bearing pages without publishing report bytes.
+    from pypdf import PdfReader
+    rec={"url":url,"candidate":code,"tested_at":timestamp(),"state":"PDF_PROBE_FAILED"}
+    try:
+        x=run_adapter({"adapter":"static_http","parameters":{"assets":[{"url":url,"key":code,"filename":"report.pdf","format":"binary","min_bytes":100}]}},work)
+        a=x["assets"][0];p=work/a["path"]
+        if p.read_bytes()[:4]!=b"%PDF":raise RuntimeError("not_pdf")
+        pdf=PdfReader(p); pages=[];table=[]
+        for i,page in enumerate(pdf.pages):
+            t=page.extract_text() or ""
+            if t.strip():pages.append(i+1)
+            if re.search(r"\b(Tabela|Quadro|Table|Anexo|Annex)\s+\d+",t,re.I):table.append(i+1)
+        rec.update({"state":"PDF_TABLE_ROUTE_UNVALIDATED" if table else "PDF_TEXT_ONLY_UNVALIDATED","pages":len(pdf.pages),
+             "text_pages":len(pages),"table_label_pages":table,"raw_bytes":a["bytes"],"source_sha256":a["sha256"],
+             "limitation":"Page labels are not extracted data or proof of complete tables; full source report not deposited."})
+    except Exception as e:rec["error_class"]=type(e).__name__
+    return probe_receipt(code,work,rec)
+def web_probe(code,url,work):
+    from html.parser import HTMLParser
+    from urllib.parse import urljoin,parse_qsl
+    class Anchor(HTMLParser):
+        def __init__(self):super().__init__();self.links=[];self.href=None;self.buf=[]
+        def handle_starttag(self,tag,attrs):
+            if tag=="a":self.href=dict(attrs).get("href");self.buf=[]
+        def handle_data(self,data):
+            if self.href:self.buf.append(data)
+        def handle_endtag(self,tag):
+            if tag=="a" and self.href:
+                self.links.append((self.href," ".join(self.buf).strip()));self.href=None;self.buf=[]
+    rec={"url":url,"candidate":code,"tested_at":timestamp(),"state":"WEB_ROUTE_FAILED"}
+    try:
+        se=session(read_retries=0);response=se.get(url,timeout=60)
+        response.raise_for_status()
+        p=Anchor();p.feed(response.text)
+        good=[];origin=urlparse(response.url).hostname
+        for href,label in p.links:
+            dst=urljoin(response.url,href);u=urlparse(dst)
+            if u.scheme!="https" or not u.hostname or any(re.search("token|key|auth|signature|secret",k,re.I) for k,v in parse_qsl(u.query)):continue
+            if re.search(r"csv|xlsx|dados.abertos|open.data|download|export|api|swagger|indicador|estat.stica|dataset|relat.rio",label+" "+href,re.I):
+                if u.hostname==origin or u.hostname.endswith((".gov.pt",".anacom.pt",".europa.eu",".ine.pt")):
+                    good.append({"url":dst,"label":label[:140]})
+        rec.update({"state":"PUBLIC_PAGE_LINKS_VERIFIED_ONLY","http_status":response.status_code,"content_type":response.headers.get("Content-Type"),
+          "link_count":len(p.links),"candidate_links":list({x["url"]:x for x in good}.values())[:75],
+          "limitation":"Links and documentation only; no login, no private or unpublished API, no inference of machine data."})
+    except Exception as e:rec["error_class"]=type(e).__name__
+    return probe_receipt(code,work,rec)
+
 def copy_private_manifests():
     # Verified private release assets to isolated private control branch, not the catalogue branch.
     import base64
@@ -287,11 +342,35 @@ def main(batch):
     if not sink:print("PRIVATE_SINK_UNAVAILABLE; no repository write will be attempted",flush=True)
     if batch=="readback":return copy_private_manifests()
     selections=([(c,lambda w,c=c:europe(c,w)) for c in EU] if batch=="eurostat" else
-                [(c,lambda w,c=c:ine(c,w)) for c in INE] if batch=="ine" else
+                [(c,lambda w,c=c:ine(c,w)) for c in (INE if batch=="ine" else ["0007949","0012749","0012670","0012712"])] if batch in ("ine","ine-extra") else
                 [(s,lambda w,s=s,k=k:udata(s,k,w)) for s,k in (UDATA[:3] if batch=="udata-services" else UDATA[3:])] if batch in ("udata-services","udata-territory") else
                 [("enti-delimitation",lambda w:udata("enti-delimitacao-das-regioes-de-portugal-para-apoio-a-interpretacao-dos-indicadores-de-monitorizacao-da-estrategia-nacional-de-territorios-inteligentes","enti-delimitation",w))] if batch=="crosswalk" else 
                 [(s,lambda w,s=s:catalog_metadata(s,w)) for s in ["cobertura-da-rede-fixa-de-comunicacoes-eletronicas","cobertura-da-rede-movel-de-comunicacoes-eletronicas","cobertura-de-servicos-de-acesso-a-internet-por-satelite","areas-ardidas-desde-1975"]] if batch=="geo-metadata" else
-                [(c,lambda w,c=c,u=u:eubook(c,u,w)) for c,u in [
+                [(c,lambda w,c=c,u=u:pdf_probe(c,u,w)) for c,u in [
+ ("anacom-rav-2025q4","https://www.anacom.pt/streaming/RAV4T2025.pdf?contentId=1828525&field=ATTACHED_FILE"),
+ ("anacom-rav-2026q1","https://stat.anacom.pt/_api/cr8db_stat_staticreports(67793ce1-2786-ef11-ac21-002248a2e6c8)/cr8db_filept/$value"),
+ ("anacom-fixed-2026q1","https://stat.anacom.pt/_api/cr8db_stat_staticreports(cc2bd9a9-2786-ef11-ac21-002248a2e6c8)/cr8db_filept/$value"),
+ ("anacom-prices-2026-06","https://stat.anacom.pt/_api/cr8db_stat_staticreports(31a17f78-2886-ef11-ac21-002248a2e6c8)/cr8db_filept/$value"),
+ ("anacom-consumer-2025","https://www.anacom.pt/streaming/Oconsumidordecomunicacoeseletronicas2025.pdf?contentId=1828502&field=ATTACHED_FILE"),
+ ("anacom-5g-2025q1","https://www.anacom.pt/streaming/Desenvolvimento5G1T2025.pdf?contentId=1813004&field=ATTACHED_FILE"),
+ ("anacom-open-internet-2025","https://www.anacom.pt/streaming/RelatorioInternetAberta2024_2025.pdf?contentId=1812412&field=ATTACHED_FILE"),
+ ("anacom-security-2024","https://anacom.pt/streaming/Relatorio_Notificacoes_2024.pdf?contentId=1808048&field=ATTACHED_FILE"),
+ ("enisa-security-2024","https://www.enisa.europa.eu/sites/default/files/2025-07/ENISA_Telecom_Security_Incidents_2024_en_1.pdf"),
+ ("ipic-2025","https://unu.edu/sites/default/files/2026-12/Ipic2025_FINALparaPUB-19.04.2026.pdf")
+ ]] if batch=="pdf-probes" else
+ [(c,lambda w,c=c,u=u:web_probe(c,u,w)) for c,u in [
+ ("stat-anacom","https://stat.anacom.pt/pt-PT/"),
+ ("netmede","https://netmede.pt/"),
+ ("anacom-qoe","https://www.anacom.pt/render.jsp?categoryId=427123"),
+ ("anacom-5g","https://www.anacom.pt/render.jsp?categoryId=436771"),
+ ("desi","https://digital-decade-desi.digital-strategy.ec.europa.eu/datasets/desi/metadata"),
+ ("cusp-doc","https://guias.mosaico.gov.pt/plataformas-comuns-da-administracao-publica/catalogo-unico-de-servicos-publicos-cusp/quais-os-pre-requisitos-tecnicos-de-adesao"),
+ ("opl","https://territoriosinteligentes.gov.pt/comunidade/projetos/observatorio-do-poder-local-opl"),
+ ("identi-digital","https://digital.gov.pt/pt/servicos-publicos-digitais/identidade-digital"),
+ ("icnf-fire","https://www.icnf.pt/florestas/gfr/gfrgestaoinformacao/dfciinformacaocartografica"),
+ ("ipma-fwi","https://www.ipma.pt/pt/riscoincendio/fwi/")
+ ]] if batch=="web-probes" else
+ [(c,lambda w,c=c,u=u:eubook(c,u,w)) for c,u in [
                     ("connectivity-2025-full","https://ec.europa.eu/newsroom/dae/redirection/document/129761"),
                     ("connectivity-2025-kpis","https://ec.europa.eu/newsroom/dae/redirection/document/129743"),
                     ("egovernment-benchmark-2026-results","https://ec.europa.eu/newsroom/dae/redirection/document/129575"),
@@ -342,7 +421,7 @@ def main(batch):
             upload_or_verify(REPO,rel,p,p.name,token,sha256(p),p.stat().st_size)
         print(f"BATCH {batch}: RELEASED_PRIVATE tag={tag} assets={len(records)} verified_manifest=1",flush=True)
 if __name__=="__main__":
-    if len(sys.argv)!=2 or sys.argv[1] not in ("eurostat","ine","udata-services","udata-territory","geo-metadata","crosswalk","eu-workbooks","readback"):raise SystemExit("select one named batch")
+    if len(sys.argv)!=2 or sys.argv[1] not in ("eurostat","ine","udata-services","udata-territory","geo-metadata","crosswalk","eu-workbooks","readback","ine-extra","pdf-probes","web-probes"):raise SystemExit("select one named batch")
     try: main(sys.argv[1])
     except Exception as e:
         print("BATCH FAILED: "+type(e).__name__,flush=True)
