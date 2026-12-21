@@ -291,11 +291,75 @@ def anacom_reports(work):
     info['state']='TABLE_CANDIDATES_NEED_SEMANTIC_QA' if assets else 'HOLD_TABLE_EXTRACTION'
     assets.append(receipt(work,'anacom-alt-reports',info,'https://anacom.pt/'));return assets,info
 
+def stat_open(work):
+    # Seven exact CSV download links observed in public STAT.ANACOM open data UI.
+    import unicodedata
+    root='https://stat.anacom.pt/_api/cr8db_stat_popupfileses('
+    portal='https://stat.anacom.pt/pt-PT/Explora%C3%A7%C3%A3o-de-dados/Dados-abertos/'
+    cases=[
+      ('IndI_P002','Taxa de cobertura','87dfdb54-618b-f111-ab10-002248a0c859','2026-11-27','Cobertura de redes de alta velocidade'),
+      ('IndI_P208','Número de alojamentos cablados','7571112a-618b-f111-ab10-002248a0c859','2026-11-27','Cobertura de redes de alta velocidade'),
+      ('IndI_P210','Número de subscritores em pacote','50f9e6c6-a347-f011-8779-6045bddd5fd0','2026-05-26','Perspetiva regional'),
+      ('IndI_P014','Número de acessos de serviços de alta velocidade em local fixo','272fb50e-a447-f011-8779-6045bddd5fd0','2026-11-24','Perspetiva regional'),
+      ('IndI_P213','Número de acessos do serviço telefónico fixo','3721f324-a447-f011-8779-6045bddd5fd0','2026-05-26','Perspetiva regional'),
+      ('IndI_P217','Número de acessos do serviço de Internet em local fixo','b8238244-a447-f011-8779-6045bddd5fd0','2026-05-26','Perspetiva regional'),
+      ('IndI_P220','Número de acessos do serviço de distribuição de sinais de TV por subscrição','6c0cb663-a447-f011-8779-6045bddd5fd0','2026-05-26','Perspetiva regional')
+    ]
+    info={'producer':'ANACOM','portal':portal,'rights':'Public official open-data portal explicitly offers CSV downloads; internal pre-intake only; precise reuse terms and indicator methodology pending review','scope':'Public aggregated statistics, not underlying geographic coverage grids or individual subscribers','results':[]}
+    assets=[]
+    def norm(s):return ''.join(c for c in unicodedata.normalize('NFKD',str(s).casefold()) if not unicodedata.combining(c)).strip()
+    for code,label,uid,modified,category in cases:
+      url=root+uid+')/cr8db_file/$value'
+      item={'indicator_code':code,'label':label,'portal_category':category,'portal_last_modified':modified,'source_url':url}
+      try:
+        b,u,ct=public_get(url,max_bytes=12_000_000)
+        t=None;enc=None
+        for e in ('utf-8-sig','utf-16','cp1252'):
+          try:
+            tt=b.decode(e)
+            if '\x00' not in tt and not tt.lstrip().startswith(('<','{','[')) and '\n' in tt:t,enc=tt,e;break
+          except UnicodeError:pass
+        if t is None:raise RuntimeError('not_csv_export')
+        # Some CSV exports begin with an Excel delimiter hint.
+        lines=t.splitlines()
+        if lines[0].lower().startswith('sep='):lines=lines[1:]
+        t='\n'.join(lines)
+        dia=csv.Sniffer().sniff(t[:16384],delimiters=';,\t')
+        r=csv.reader(io.StringIO(t),dialect=dia)
+        fields=next(r);nf=[norm(f) for f in fields]
+        if len(fields)<3 or len(set(nf))!=len(nf):raise RuntimeError('invalid_headers')
+        if any(re.search(r'email|nif|morada|endereco|latitude|longitude|subscriber.?id|customer.?id',f) for f in nf):raise RuntimeError('unexpected_sensitive_columns')
+        rows=0;bad=0;num=0;norte_rows=0;yearset=set();geos=set();missing=0
+        geoidx=[i for i,f in enumerate(nf) if re.search(r'nuts|concelho|municip|regiao|geogra|territori|distrito|localiza|geo\b',f)]
+        periodidx=[i for i,f in enumerate(nf) if re.search(r'period|ano\b|trimestr|year|data\b|date',f)]
+        valueidx=[i for i,f in enumerate(nf) if re.search(r'valor|value|observa|resultado|taxa|numero|unidade',f)]
+        for row in r:
+          if not any(row):continue
+          rows+=1
+          if len(row)!=len(fields):bad+=1;continue
+          cells=[norm(x) for x in row]
+          if any(x=='norte' or x=='pt11' or x=='pt1a' or x.startswith('norte (') for x in cells):norte_rows+=1
+          for i in geoidx:
+            if len(geos)<10000:geos.add(cells[i])
+          for i in periodidx:
+            yearset.update(re.findall(r'(?<!\d)(?:19|20)\d{2}(?!\d)',cells[i]))
+          num+=sum(bool(re.fullmatch(r'[-+]?\d[\d .,]*(?:%)?',x)) for x in cells)
+          if valueidx:missing+=any(not cells[i] for i in valueidx)
+        if rows<10 or bad or num<rows:raise RuntimeError('invalid_csv_shape_or_values')
+        prof={'format':'CSV','fields':fields,'encoding':enc,'delimiter':dia.delimiter,'rows':rows,'irregular_rows':bad,'numeric_cells':num,'norte_literal_rows':norte_rows,'geographical_fields':[fields[i] for i in geoidx],'distinct_geographical_values':len(geos),'period_fields':[fields[i] for i in periodidx],'years':sorted(yearset),'value_fields':[fields[i] for i in valueidx],'rows_with_blank_value_fields':missing}
+        item.update({'state':'ACQUIRED_STRUCTURAL_VALIDATED','profile':prof,'resolved_url':u})
+        assets.append(write_asset(work,'stat-anacom-'+code+'__producer-export.csv',b,u,'CSV','source_native_public_statistics',prof))
+      except Exception as e:item.update({'state':'HOLD','error':failure(e)})
+      info['results'].append(item)
+    info['datasets_acquired']=len(assets);info['state']='ACQUIRED_VALIDATED' if len(assets)==len(cases) else ('ACQUIRED_PARTIAL' if assets else 'HOLD_OPEN_CSV')
+    assets.append(receipt(work,'stat-anacom-open',info,portal));return assets,info
+
+
 def main(batch):
     token=os.environ.get('MN_PRIVATE_SINK_TOKEN','')
     if not token or req('GET',f'{API}/repos/{REPO}',token).json().get('private') is not True:raise RuntimeError('private_sink_unavailable')
     if batch=='readback':return copy_private_manifests()
-    calls={'ipic':ipic,'desi':desi,'icnf':icnf,'geo-fixed':lambda w:geo(w,'geo-fixed'),'geo-mobile':lambda w:geo(w,'geo-mobile'),'geo-satellite':lambda w:geo(w,'geo-satellite'),'anacom-reports':anacom_reports}
+    calls={'ipic':ipic,'desi':desi,'icnf':icnf,'geo-fixed':lambda w:geo(w,'geo-fixed'),'geo-mobile':lambda w:geo(w,'geo-mobile'),'geo-satellite':lambda w:geo(w,'geo-satellite'),'anacom-reports':anacom_reports,'stat-open':stat_open}
     if batch not in calls:raise RuntimeError('invalid_batch')
     with tempfile.TemporaryDirectory(prefix='mn-resistance-') as tmp:
       work=Path(tmp);assets,info=calls[batch](work)
