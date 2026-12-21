@@ -139,7 +139,7 @@ def ine(code,work):
     return rows,{"product_key":"ine.pt::"+code,"producer":"Instituto Nacional de Estatística",
        "license_evidence":INE_POLICY,"access":"public aggregate official indicator API; internal-only storage; no redistribution declaration",
        "scope":"all period members resolved by existing bounded adapter, or blocked","validation":result["validation_result"]}
-def udata(slug,kind,work):
+def udata(slug,kind,work,only_ids=None):
     base="https://dados.gov.pt/api/1/datasets/"+slug+"/"
     result=run_adapter({"adapter":"rest_json","parameters":{"url":base,"key":"metadata",
       "expected_top_level":"object"}},work)
@@ -162,11 +162,12 @@ def udata(slug,kind,work):
         name=safe(str(a.get("id") or len(candidates)))+"."+fmt
         candidates.append((a,{"url":u,"key":name,"filename":name,"format":fmt,"min_bytes":20}))
     # Prefer newest bounded editions if very many; retain explicit omitted count.
+    if only_ids is not None: candidates=[t for t in candidates if str(t[0].get("id")) in only_ids]
     candidates.sort(key=lambda t:(str(t[0].get("last_modified") or t[0].get("created_at") or ""),str(t[0].get("id"))),reverse=True)
     total=len(candidates); candidates=candidates[:24]
     if not candidates:return [],{"product_key":"dados.gov.pt::"+str(m.get("id") or slug),"state":"HOLD_NO_BOUNDED_STRUCTURED_RESOURCE",
       "license":lic,"metadata_url":base,"resource_count":len(m["resources"])}
-    rows=native_rows(result,work,kind)
+    rows=[] if only_ids is not None else native_rows(result,work,kind)
     errors=[]
     for a,item in candidates:
         try:
@@ -182,7 +183,7 @@ def udata(slug,kind,work):
             rows+=got
         except Exception as e: errors.append({"resource_id":str(a.get("id") or ""),"state":"FAIL_VALIDATION","error_class":type(e).__name__})
         time.sleep(2.5)
-    if len(rows)<2:return [],{"product_key":"dados.gov.pt::"+str(m.get("id") or slug),"state":"FAIL_ALL_RESOURCES",
+    if len(rows)<(1 if only_ids is not None else 2):return [],{"product_key":"dados.gov.pt::"+str(m.get("id") or slug),"state":"FAIL_ALL_RESOURCES",
       "license":lic,"metadata_url":base,"errors":errors,"resource_count":len(m["resources"])}
     return rows,{"product_key":"dados.gov.pt::"+str(m.get("id") or slug),"producer":(m.get("organization") or {}).get("name"),
       "title":m.get("title"),"license":lic,"metadata_url":base,"resource_count":len(m["resources"]),
@@ -341,7 +342,8 @@ def main(batch):
         except Exception: sink=False
     if not sink:print("PRIVATE_SINK_UNAVAILABLE; no repository write will be attempted",flush=True)
     if batch=="readback":return copy_private_manifests()
-    selections=([(c,lambda w,c=c:europe(c,w)) for c in EU] if batch=="eurostat" else
+    selections=([(s,lambda w,s=s,k=k,ids=ids:udata(s,k,w,only_ids=ids)) for s,k,ids in [("atendimentos-de-servicos-publicos","service-daily",{"0921d638-e6a1-428a-81fd-9087e048918d","ae3839d1-cf87-45ec-b06b-192fa6d1c867"}),("indicadores-dos-atendimentos-das-lojas-de-cidadao-anual","service-monthly",{"46740a54-e0de-47f5-aa41-17ed713513c4"}),("servicos-agregados","service-annual",{"4f449e93-7d64-40ae-83b0-49afba4a2c33"})]] if batch=="udata-service-retry" else
+                [(c,lambda w,c=c:europe(c,w)) for c in EU] if batch=="eurostat" else
                 [(c,lambda w,c=c:ine(c,w)) for c in (INE if batch=="ine" else ["0007949","0012749","0012670","0012712"])] if batch in ("ine","ine-extra") else
                 [(s,lambda w,s=s,k=k:udata(s,k,w)) for s,k in (UDATA[:3] if batch=="udata-services" else UDATA[3:])] if batch in ("udata-services","udata-territory") else
                 [("enti-delimitation",lambda w:udata("enti-delimitacao-das-regioes-de-portugal-para-apoio-a-interpretacao-dos-indicadores-de-monitorizacao-da-estrategia-nacional-de-territorios-inteligentes","enti-delimitation",w))] if batch=="crosswalk" else 
@@ -421,7 +423,7 @@ def main(batch):
             upload_or_verify(REPO,rel,p,p.name,token,sha256(p),p.stat().st_size)
         print(f"BATCH {batch}: RELEASED_PRIVATE tag={tag} assets={len(records)} verified_manifest=1",flush=True)
 if __name__=="__main__":
-    if len(sys.argv)!=2 or sys.argv[1] not in ("eurostat","ine","udata-services","udata-territory","geo-metadata","crosswalk","eu-workbooks","readback","ine-extra","pdf-probes","web-probes"):raise SystemExit("select one named batch")
+    if len(sys.argv)!=2 or sys.argv[1] not in ("eurostat","ine","udata-services","udata-territory","geo-metadata","crosswalk","eu-workbooks","readback","ine-extra","pdf-probes","web-probes","udata-service-retry"):raise SystemExit("select one named batch")
     try: main(sys.argv[1])
     except Exception as e:
         print("BATCH FAILED: "+type(e).__name__,flush=True)
