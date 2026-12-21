@@ -188,6 +188,95 @@ def udata(slug,kind,work):
       "title":m.get("title"),"license":lic,"metadata_url":base,"resource_count":len(m["resources"]),
       "eligible_resources":total,"attempted_resources":len(candidates),"omitted_eligible_resources":total-len(candidates),
       "errors":errors,"scope":"published structured aggregate resources within size and format gate; preserve exact producer bytes"}
+
+def catalog_metadata(slug,work):
+    import xml.etree.ElementTree as ET
+    from urllib.parse import parse_qsl,urlencode,urlunparse
+    base="https://dados.gov.pt/api/1/datasets/"+slug+"/"
+    result=run_adapter({"adapter":"rest_json","parameters":{"url":base,"key":"metadata","expected_top_level":"object"}},work)
+    m=json.loads((work/result["assets"][0]["path"]).read_text())
+    if not isinstance(m.get("resources"),list):raise RuntimeError("metadata_not_dataset")
+    lic=m.get("license");lic=(lic.get("id") or lic.get("slug")) if isinstance(lic,dict) else lic
+    # Public publisher-issued catalogue metadata, not address data, network topology or subscriber records.
+    rows=native_rows(result,work,slug)
+    info={"product_key":"dados.gov.pt::"+str(m.get("id") or slug),"producer":(m.get("organization") or {}).get("name"),
+          "title":m.get("title"),"license":lic,"metadata_url":base,"resource_inventory":[],"state":"METADATA_VERIFIED_ONLY"}
+    for i,a in enumerate(m["resources"]):
+        u=str(a.get("url") or "");fmt=str(a.get("format") or "").lower()
+        p=urlparse(u);qs=dict(parse_qsl(p.query))
+        safe_public=p.scheme=="https" and bool(p.hostname) and not p.username and not p.password and not any(re.search("token|key|auth|signature|secret",k,re.I) for k in qs)
+        item={"resource_id":a.get("id"),"format":fmt,"url":u if safe_public else None,"filesize":a.get("filesize"),"title":a.get("title"),"state":"METADATA_ONLY"}
+        if safe_public and ("wms" in fmt or "wms" in u.lower()) and p.hostname and (p.hostname.endswith(".anacom.pt") or p.hostname=="anacom.pt"):
+            try:
+                # Coverage portrayal only: never convert WMS pixels to observations.
+                q={k:v for k,v in qs.items() if k.lower() not in ("service","request","version")}
+                q.update({"SERVICE":"WMS","REQUEST":"GetCapabilities"})
+                endpoint=urlunparse(p._replace(query=urlencode(q),fragment=""))
+                x=run_adapter({"adapter":"static_http","parameters":{"assets":[{"url":endpoint,"key":"capabilities-"+str(i),"filename":"capabilities-"+str(i)+".xml","format":"XML","min_bytes":100}]}},work)
+                a0=x["assets"][0];fp=work/a0["path"];o=ET.parse(fp).getroot()
+                if "capabilities" not in o.tag.lower():raise RuntimeError("not_capabilities")
+                layer_count=sum(1 for elem in o.iter() if elem.tag.split("}")[-1]=="Layer")
+                if layer_count<1:raise RuntimeError("empty_capabilities")
+                rows.append({**a0,"asset_name":safe(slug)+"__wms-"+str(i)+".xml","profile":{"format":"WMS capabilities XML","layer_count":layer_count,
+                    "service_version":o.attrib.get("version")},"_path":str(fp)})
+                item.update({"state":"WMS_CAPABILITIES_PASS_NOT_ANALYTIC_DATA","layer_count":layer_count,"getcapabilities":endpoint})
+            except Exception as e:item.update({"state":"WMS_CAPABILITIES_FAIL","error_class":type(e).__name__})
+        info["resource_inventory"].append(item)
+    return rows,info
+
+def eubook(code,url,work):
+    import zipfile
+    # Exact download links from the Commission release pages, private internal preservation only.
+    x=run_adapter({"adapter":"static_http","parameters":{"assets":[{"key":code,"url":url,"filename":code+".bin","format":"binary","min_bytes":100}]}},work)
+    a=x["assets"][0];p=work/a["path"]
+    if zipfile.is_zipfile(p):
+        with zipfile.ZipFile(p) as z:
+            if z.testzip() is not None:raise RuntimeError("zip_corrupt")
+            members=z.namelist()
+        if "[Content_Types].xml" in members and "xl/workbook.xml" in members:
+            # use renamed file for openpyxl type detection
+            target=p.with_suffix(".xlsx");p.rename(target);p=target
+            profile=tableprofile(p,"xlsx");ext="xlsx"
+        elif any(n.lower().endswith((".csv",".xlsx",".tsv",".json")) for n in members):
+            profile={"format":"ZIP","member_count":len(members),"members":members[:100],"archive_integrity":"PASS"};ext="zip"
+        else:raise RuntimeError("zip_no_structured_data")
+    else:
+        if p.read_bytes()[:8].startswith((b"%PDF",b"<!DOCTYPE",b"<html")):raise RuntimeError("not_data")
+        profile=tableprofile(p,"csv");ext="csv"
+        if not profile.get("rows"):raise RuntimeError("empty")
+    r={**a,"name":code+"."+ext,"asset_name":code+"."+ext,"profile":profile,"format":ext.upper(),"_path":str(p)}
+    return [r],{"product_key":"ec-dgconnect::"+code,"producer":"European Commission DG CONNECT",
+        "source_url":url,"rights":"Commission-public download; internal preservation only; check study-specific third-party reuse terms before redistribution",
+        "scope":"complete published workbook/archive; no inference of regionality beyond source sheets","validation":"PASS_NATIVE_STRUCTURED_DOWNLOAD"}
+
+def copy_private_manifests():
+    # Verified private release assets to isolated private control branch, not the catalogue branch.
+    import base64
+    token=os.environ.get("MN_PRIVATE_SINK_TOKEN","")
+    if not token or req("GET",f"{API}/repos/{REPO}",token).json().get("private") is not True:raise RuntimeError("private_sink_unavailable")
+    branch=os.environ["GITHUB_REF_NAME"]
+    if branch!="mn-preintake-digital-20261221":raise RuntimeError("wrong_branch")
+    rels=req("GET",f"{API}/repos/{REPO}/releases?per_page=100",token).json()
+    for rel in rels:
+        if not rel["tag_name"].startswith("mn-preintake-digital-"):continue
+        assets=req("GET",f"{API}/repos/{REPO}/releases/{rel['id']}/assets?per_page=100",token).json()
+        a=next((x for x in assets if x["name"]=="batch-manifest.json"),None)
+        if not a:continue
+        rsp=req("GET",f"{API}/repos/{REPO}/releases/assets/{a['id']}",token,headers={"Accept":"application/octet-stream"})
+        raw=rsp.content; obj=json.loads(raw); digest=hashlib.sha256(raw).hexdigest()
+        if not obj.get("tag")==rel["tag_name"] or a.get("digest") and a["digest"]!="sha256:"+digest:raise RuntimeError("manifest_readback_mismatch")
+        path="statistics/assessments/digital-preintake-20261221/receipts/"+safe(rel["tag_name"])+".json"
+        url=f"{API}/repos/{REPO}/contents/{path}"
+        g=requests.get(url,params={"ref":branch},headers=headers(token),timeout=90)
+        if g.status_code==200:
+            if base64.b64decode(g.json()["content"])!=raw:raise RuntimeError("immutable_conflict")
+        elif g.status_code==404:
+            req("PUT",url,token,json={"message":"Preserve verified private pre-intake batch manifest","branch":branch,"content":base64.b64encode(raw).decode()})
+        else:raise RuntimeError("manifest_read_failed")
+        back=req("GET",url,token,params={"ref":branch}).json()
+        if base64.b64decode(back["content"])!=raw:raise RuntimeError("branch_readback_failed")
+        print("PRIVATE_MANIFEST_READBACK_PASS "+rel["tag_name"],flush=True)
+
 def main(batch):
     token=os.environ.get("MN_PRIVATE_SINK_TOKEN","")
     # Fail closed for all external writes. Continue safe in-memory acquisition without preservation if sink is unavailable.
@@ -196,9 +285,17 @@ def main(batch):
         try: sink=req("GET",f"{API}/repos/{REPO}",token).json().get("private") is True
         except Exception: sink=False
     if not sink:print("PRIVATE_SINK_UNAVAILABLE; no repository write will be attempted",flush=True)
+    if batch=="readback":return copy_private_manifests()
     selections=([(c,lambda w,c=c:europe(c,w)) for c in EU] if batch=="eurostat" else
                 [(c,lambda w,c=c:ine(c,w)) for c in INE] if batch=="ine" else
-                [(s,lambda w,s=s,k=k:udata(s,k,w)) for s,k in (UDATA[:3] if batch=="udata-services" else UDATA[3:])])
+                [(s,lambda w,s=s,k=k:udata(s,k,w)) for s,k in (UDATA[:3] if batch=="udata-services" else UDATA[3:])] if batch in ("udata-services","udata-territory") else
+                [("enti-delimitation",lambda w:udata("enti-delimitacao-das-regioes-de-portugal-para-apoio-a-interpretacao-dos-indicadores-de-monitorizacao-da-estrategia-nacional-de-territorios-inteligentes","enti-delimitation",w))] if batch=="crosswalk" else 
+                [(s,lambda w,s=s:catalog_metadata(s,w)) for s in ["cobertura-da-rede-fixa-de-comunicacoes-eletronicas","cobertura-da-rede-movel-de-comunicacoes-eletronicas","cobertura-de-servicos-de-acesso-a-internet-por-satelite","areas-ardidas-desde-1975"]] if batch=="geo-metadata" else
+                [(c,lambda w,c=c,u=u:eubook(c,u,w)) for c,u in [
+                    ("connectivity-2025-full","https://ec.europa.eu/newsroom/dae/redirection/document/129761"),
+                    ("connectivity-2025-kpis","https://ec.europa.eu/newsroom/dae/redirection/document/129743"),
+                    ("egovernment-benchmark-2026-results","https://ec.europa.eu/newsroom/dae/redirection/document/129575"),
+                    ("egovernment-benchmark-2026-machine-readable","https://ec.europa.eu/newsroom/dae/redirection/document/129574")]])
     results=[]; records=[]
     with tempfile.TemporaryDirectory(prefix="mn-preintake-") as root:
         base=Path(root)
@@ -206,7 +303,7 @@ def main(batch):
             w=base/safe(c);w.mkdir()
             try:
                 rows,info=fn(w)
-                state="ACQUIRED_VALIDATED" if rows else info.get("state","HOLD")
+                state=info.get("state","ACQUIRED_VALIDATED") if rows else info.get("state","HOLD")
                 results.append({"candidate":c,"state":state,"metadata":info,"asset_count":len(rows)})
                 records.extend([{**r,"candidate":c} for r in rows])
                 print(f"{c}: {state} assets={len(rows)}",flush=True)
@@ -245,7 +342,7 @@ def main(batch):
             upload_or_verify(REPO,rel,p,p.name,token,sha256(p),p.stat().st_size)
         print(f"BATCH {batch}: RELEASED_PRIVATE tag={tag} assets={len(records)} verified_manifest=1",flush=True)
 if __name__=="__main__":
-    if len(sys.argv)!=2 or sys.argv[1] not in ("eurostat","ine","udata-services","udata-territory"):raise SystemExit("select one named batch")
+    if len(sys.argv)!=2 or sys.argv[1] not in ("eurostat","ine","udata-services","udata-territory","geo-metadata","crosswalk","eu-workbooks","readback"):raise SystemExit("select one named batch")
     try: main(sys.argv[1])
     except Exception as e:
         print("BATCH FAILED: "+type(e).__name__,flush=True)
