@@ -26,7 +26,29 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}/src
           MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
-        run: python -m mn_public_acquisition.digital_icnf_historical readback
+        run: |
+          python - <<'PY'
+          import base64, hashlib, json, os, requests
+          from mn_public_acquisition.digital_preintake_batch import API, REPO, req, headers, safe
+          token=os.environ['MN_PRIVATE_SINK_TOKEN']
+          branch=os.environ['GITHUB_REF_NAME']
+          assert branch=='mn-preintake-digital-20261221' and req('GET',f'{API}/repos/{REPO}',token).json().get('private') is True
+          tag='mn-preintake-digital-resistance-terminal-attendance-retry-last-d9adf59820656761a9e5'
+          rel=req('GET',f'{API}/repos/{REPO}/releases/tags/{tag}',token).json()
+          a=next(x for x in req('GET',f'{API}/repos/{REPO}/releases/{rel["id"]}/assets?per_page=100',token).json() if x['name']=='batch-manifest.json')
+          raw=req('GET',f'{API}/repos/{REPO}/releases/assets/{a["id"]}',token,headers={'Accept':'application/octet-stream'}).content
+          assert json.loads(raw)['tag']==tag and len(raw)==a['size'] and a['digest']=='sha256:'+hashlib.sha256(raw).hexdigest()
+          path='statistics/assessments/digital-preintake-20261221/receipts/'+safe(tag)+'.json'
+          url=f'{API}/repos/{REPO}/contents/{path}'
+          g=requests.get(url,params={'ref':branch},headers=headers(token),timeout=90)
+          if g.status_code==200:
+              assert base64.b64decode(g.json()['content'])==raw
+          elif g.status_code==404:
+              req('PUT',url,token,json={'message':'Preserve final verified private pre-intake batch manifest','branch':branch,'content':base64.b64encode(raw).decode()})
+          else: raise RuntimeError('manifest_read_failed')
+          assert base64.b64decode(req('GET',url,token,params={'ref':branch}).json()['content'])==raw
+          print('PRIVATE_MANIFEST_READBACK_PASS '+tag)
+          PY
 
 # Readback after terminal acquisition and QA batches, 2026-12-21.
 
