@@ -1,0 +1,51 @@
+name: MN isolated digital source pre-intake targeted probes
+on:
+  push:
+    branches: [mn-preintake-digital-20261221]
+    paths: ['.github/workflows/mn-preintake-digital-probes.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mn-preintake-digital-probes-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  preintake:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-preintake-digital-20261221'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        batch: [ine-extra, pdf-probes, web-probes]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt openpyxl==3.1.5
+      - name: Validate, acquire and verify private preservation
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python -m mn_public_acquisition.digital_preintake_batch "${{ matrix.batch }}"
+  readback:
+    if: always() && github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-preintake-digital-20261221'
+    needs: [preintake]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Verify private manifest assets and deposit in isolated private staging branch
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python -m mn_public_acquisition.digital_preintake_batch readback
