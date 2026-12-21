@@ -27,3 +27,5 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/src
           MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
         run: python -m mn_public_acquisition.digital_icnf_historical readback
+
+# Readback after terminal acquisition and QA batches, 2026-12-21.
