@@ -40,11 +40,16 @@ class Links(HTMLParser):
             if u:self.links.append(u)
 def zip_files(b):
     with zipfile.ZipFile(io.BytesIO(b)) as z:
-      items=[f for f in z.infolist() if not f.is_dir() and f.filename.lower().endswith(('.xlsx','.csv','.txt')) and not f.flag_bits&1 and f.file_size<=80_000_000]
+      items=[f for f in z.infolist() if not f.is_dir() and f.filename.lower().endswith(('.xlsx','.xls','.csv','.txt')) and not f.flag_bits&1 and f.file_size<=80_000_000]
       if len(items)>25:raise RuntimeError('reference_archive_member_count')
       return [(f.filename,z.read(f)) for f in items]
 def all_rows(b,name):
-    if name.lower().endswith('.xlsx') or b.startswith(b'PK\x03\x04'):
+    if name.lower().endswith('.xls'):
+        import xlrd
+        w=xlrd.open_workbook(file_contents=b,on_demand=True)
+        for sh in w.sheets():
+            yield sh.name,(tuple(sh.row_values(i)) for i in range(sh.nrows))
+    elif name.lower().endswith('.xlsx') or b.startswith(b'PK\x03\x04'):
         w=openpyxl.load_workbook(io.BytesIO(b),read_only=True,data_only=True)
         for sh in w:
             if sh.max_row and sh.max_row>500000:continue
@@ -60,9 +65,11 @@ def all_rows(b,name):
 def infer_reference(data,name,kind):
     out={};profiles=[];conflicts=[]
     for sheet,rowiter in all_rows(data,name):
-      header=None;indexes={};local={};n=0
+      if kind.startswith('LAU') and norm(sheet) not in ('pt','portugal'):continue
+      header=None;indexes={};local={};n=0;sample=[];parish_codes=set();raw_codes=[]
       for row in rowiter:
         n+=1
+        if n<=7:sample.append([str(x)[:90] if x is not None else '' for x in row[:14]])
         if header is None:
           if n>25:break
           hh=[compact(x) for x in row]
@@ -83,16 +90,20 @@ def infer_reference(data,name,kind):
         if country and country not in ('PT','PRT','PORTUGAL'):continue
         n3=nuts_code(v('n3'),3)
         if kind.startswith('LAU') and not (n3.startswith('PT') and (country in ('PT','PRT','PORTUGAL') or norm(sheet) in ('pt','portugal') or code(v('n3')).startswith('PT'))):continue
-        m=mun_code(v('mun'),allow_parish=kind.startswith('DGT'))
+        raw=code(v('mun')).removeprefix('PT')
+        if len(raw_codes)<10:raw_codes.append(raw)
+        parish_like=bool(re.fullmatch(r'\d{5,6}',raw))
+        if parish_like:parish_codes.add(raw.zfill(6))
+        m=mun_code(v('mun'),allow_parish=True)
         if not m:continue
-        label=str(v('name') or '').strip()
+        label='' if parish_like and kind.startswith('LAU') else str(v('name') or '').strip()
         n2label=str(v('n2') or '').strip()
         n3label=str(v('n3name') or (v('n3') if not n3 else '') or '').strip()
         key={'name':label,'nuts3':n3,'nuts2':n3[:4] if n3 else nuts_code(v('n2'),2),'nuts2_label':n2label,'nuts3_label':n3label}
         if m in local and local[m]!=key:
             conflicts.append({'municipality':m,'sheet':sheet});continue
         local[m]=key
-      if header:profiles.append({'sheet':sheet,'header':header,'municipalities':len(local),'indices':indexes})
+      profiles.append({'sheet':sheet,'header':header,'municipalities':len(local),'indices':indexes,'raw_code_sample':raw_codes,'distinct_parish_codes':len(parish_codes),'initial_rows_sample':sample if not header or not local else []})
       # Only accept a fully enumerated Portugal municipal crosswalk, and not a parish-named table.
       if len(local)==308 and not any(x['sheet']==sheet for x in conflicts):
         if len([v for v in local.values() if v['nuts3']])==308 or kind.startswith('DGT'):
@@ -116,7 +127,10 @@ def refs(work):
       rec={'reference':k,'source_url':url}
       try:
         b,u,c=public_get(url,max_bytes=40000000);rec['source_sha256']=hashlib.sha256(b).hexdigest();rec['bytes']=len(b)
-        members=zip_files(b) if k.startswith('DGT') else [(k+'.xlsx',b)]
+        if k.startswith('DGT'):
+            with zipfile.ZipFile(io.BytesIO(b)) as z:rec['archive_member_names']=[x.filename for x in z.infolist()][:35]
+            members=zip_files(b)
+        else:members=[(k+'.xlsx',b)]
         best={};prof=[];conf=[]
         for name,data in members:
             try: mm,pp,cc=infer_reference(data,name,k);prof+=pp;conf+=cc
@@ -168,15 +182,15 @@ def check(work):
       fields=r.fieldnames or []
       keys=[x for x in fields if x!='Valor' and not x.lower().endswith('_ordem')]
       if not {'codigoConcelho','Ds_Regional_Concelhos','codigoNUTI','codigoNUTII','codigoNUTIII','NUTS_I','NUTS_II','NUTS_III','Id_Periodo','Valor'}<=set(fields):raise RuntimeError('source_schema_changed')
-      counts=Counter();levels=defaultdict(Counter);municipalities=defaultdict(set);norte=defaultdict(set);join=defaultdict(Counter);territorials=defaultdict(set);mismatches=defaultdict(list);keyvals={};dupes=0;conflicts=0;n=0;unmatched=set();unresolved=set();periods=set();value_formats=Counter()
+      counts=Counter();levels=defaultdict(Counter);municipalities=defaultdict(set);norte=defaultdict(set);join=defaultdict(Counter);territorials=defaultdict(set);mismatches=defaultdict(list);keyvals={};dupes=0;conflicts=0;n=0;unmatched=set();unresolved=set();periods=set();value_formats=Counter();period_muni=defaultdict(set);period_norte=defaultdict(set);period_grains=defaultdict(Counter)
       for row in r:
         n+=1;period=row['Id_Periodo'];periods.add(period);yrmatch=re.search(r'(?:19|20)\d{2}',period);yr=yrmatch[0] if yrmatch else 'UNKNOWN'
         rawm=row['codigoConcelho'];label=row['Ds_Regional_Concelhos'];m=mun_code(rawm)
         codes=[nuts_code(row[k],i) for i,k in enumerate(['codigoNUTI','codigoNUTII','codigoNUTIII'],1)]
         labels=[row[k] for k in ['NUTS_I','NUTS_II','NUTS_III']]
         if m and m in refs_codes:
-          grain='municipality_verified_code';municipalities[yr].add(m)
-          if codes[1]=='PT11' or norm(labels[1])=='norte':norte[yr].add(m)
+          grain='municipality_verified_code';municipalities[yr].add(m);period_muni[period].add(m)
+          if codes[1]=='PT11' or norm(labels[1])=='norte':norte[yr].add(m);period_norte[period].add(m)
           for ref,mm in rmap.items():
             rr=mm.get(m)
             if rr is None:join[(yr,ref)]['code_missing']+=1;continue
@@ -202,20 +216,20 @@ def check(work):
           territorials[grain].add(territorial)
         else:
           grain='unresolved_geography';unresolved.add((rawm,label))
-        levels[yr][grain]+=1;counts[grain]+=1
+        levels[yr][grain]+=1;counts[grain]+=1;period_grains[period][grain]+=1
         k=tuple(row[x] for x in keys);v=row['Valor']
         if k in keyvals:
             dupes+=1;conflicts+=keyvals[k]!=v
         else:keyvals[k]=v
         value_formats['numeric' if re.fullmatch(r'[-+]?\d[\d .,]*(?:%)?',v.strip()) else 'blank' if not v.strip() else 'non_numeric_marker']+=1
       summary={'indicator_code':cd,'release_tag':a['release_tag'],'source_sha256':a['asset']['sha256'],'rows':n,'periods':sorted(periods),'key_fields_excluding_order_and_value':keys,'duplicates':dupes,'conflicting_duplicate_values':conflicts,'value_format_counts':dict(value_formats),'geography_grain_counts':dict(counts),'per_year':[{'year':yr,'rows_by_grain':dict(c),'verified_municipality_count':len(municipalities[yr]),'norte_municipality_count':len(norte[yr])} for yr,c in sorted(levels.items())],
-        'verified_unique_municipalities':len(set().union(*municipalities.values())) if municipalities else 0,'verified_unique_norte_municipalities':len(set().union(*norte.values())) if norte else 0,'reference_comparisons':[{'year':yr,'reference':ref,**dict(c)} for (yr,ref),c in sorted(join.items())],
+        'per_period':[{'period':p,'verified_municipality_count':len(period_muni[p]),'norte_municipality_count':len(period_norte[p]),'rows_by_grain':dict(g)} for p,g in sorted(period_grains.items())], 'verified_unique_municipalities':len(set().union(*municipalities.values())) if municipalities else 0,'verified_unique_norte_municipalities':len(set().union(*norte.values())) if norte else 0,'reference_comparisons':[{'year':yr,'reference':ref,**dict(c)} for (yr,ref),c in sorted(join.items())],
         'reference_code_mismatch_sample':dict(mismatches),'unmatched_municipal_codes_sample':sorted(unmatched)[:30],'unmatched_distinct_count':len(unmatched),'unresolved_geographies_sample':sorted(unresolved)[:30],'aggregate_code_label_examples':{g:sorted(v)[:20] for g,v in territorials.items()}}
       info['sources'].append(summary)
       for c in summary['per_year']:rows_summary.append([cd,c['year'],c['verified_municipality_count'],c['norte_municipality_count'],json.dumps(c['rows_by_grain'],ensure_ascii=False)])
     # Crosswalk candidate for IPIC: exact normalized names only; leave ambiguity unresolved.
     if 'IPIC' in prior and rmap:
-      rm=next((v for k,v in rmap.items() if k=='LAU_2024'),next(iter(rmap.values())))
+      rm=max(rmap.values(),key=lambda m:sum(bool(v['name']) for v in m.values()))
       byname=defaultdict(list)
       for k,v in rm.items():
         if v['name']:byname[norm(v['name'])].append(k)
@@ -229,7 +243,7 @@ def check(work):
     assets.append(write_asset(work,'stat-anacom-territorial-per-year.csv',out.getvalue().encode(),LAU_PAGE,'CSV','derived_qa_summary',{'rows':len(rows_summary)}))
     out=io.StringIO();w=csv.writer(out);w.writerow(['indicator','year','municipality_code','municipality_name','nuts1_code','nuts2_code','nuts3_code','nuts1_label','nuts2_label','nuts3_label']);w.writerows(sorted(map_rows))
     assets.append(write_asset(work,'stat-anacom-observed-territorial-crosswalk.csv',out.getvalue().encode(),LAU_PAGE,'CSV','derived_qa_crosswalk',{'rows':len(map_rows)}))
-    info['state']='QA_VERIFIED_SOURCE_STRUCTURE_AND_REFERENCE' if rmap and len(info['sources'])==7 else 'QA_PARTIAL'
+    info['state']='QA_VERIFIED_SOURCE_STRUCTURE_AND_REFERENCE' if rmap and len(info['sources'])==7 and all(x['verified_unique_municipalities']>0 for x in info['sources']) else 'QA_PARTIAL'
     assets.append(receipt(work,'stat-anacom-territorial-qa',info,LAU_PAGE))
     return assets,info
 if __name__=='__main__':
