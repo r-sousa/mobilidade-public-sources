@@ -33,7 +33,7 @@ jobs:
           token=os.environ['MN_PRIVATE_SINK_TOKEN']
           branch=os.environ['GITHUB_REF_NAME']
           assert branch=='mn-preintake-digital-20261221' and req('GET',f'{API}/repos/{REPO}',token).json().get('private') is True
-          tag='mn-preintake-digital-resistance-terminal-attendance-retry-last-d9adf59820656761a9e5'
+          tag='mn-preintake-digital-resistance-terminal-attendance-retry-corrected-f8b377ec77295c406265'
           rel=req('GET',f'{API}/repos/{REPO}/releases/tags/{tag}',token).json()
           a=next(x for x in req('GET',f'{API}/repos/{REPO}/releases/{rel["id"]}/assets?per_page=100',token).json() if x['name']=='batch-manifest.json')
           raw=req('GET',f'{API}/repos/{REPO}/releases/assets/{a["id"]}',token,headers={'Accept':'application/octet-stream'}).content
