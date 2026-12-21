@@ -313,8 +313,28 @@ def stat_open(work):
       item={'indicator_code':code,'label':label,'portal_category':category,'portal_last_modified':modified,'source_url':url}
       try:
         b,u,ct=public_get(url,max_bytes=12_000_000)
+        import zipfile,base64,binascii
+        item['response_content_type']=ct
+        item['response_bytes']=len(b)
+        item['response_sha256']=hashlib.sha256(b).hexdigest()
+        item['response_format']='zip' if b.startswith(b'PK\x03\x04') else ('pdf' if b.startswith(b'%PDF-') else ('html_or_xml' if b.lstrip().startswith(b'<') else ('json' if b.lstrip().startswith((b'{',b'[')) else ('utf16' if b.startswith((b'\xff\xfe',b'\xfe\xff')) else 'other'))))
+        if item['response_format']=='json':
+          j=json.loads(b)
+          item['json_keys']=sorted(list(j))[:20] if isinstance(j,dict) else []
+          if not isinstance(j,dict) or 'error' in j or not isinstance(j.get('value'),str):raise RuntimeError('not_public_file_envelope')
+          try:b=base64.b64decode(j['value'],validate=True)
+          except binascii.Error:raise RuntimeError('not_public_file_envelope')
+          if len(b)>12_000_000:raise RuntimeError('bounded_decoded_size')
+          item['response_format']='base64_file'
+        if b.startswith(b'PK\x03\x04'):
+          with zipfile.ZipFile(io.BytesIO(b)) as z:
+            files=[f for f in z.infolist() if not f.is_dir() and f.filename.lower().endswith('.csv')]
+            if len(files)!=1 or files[0].file_size>12_000_000 or files[0].flag_bits&1:raise RuntimeError('no_single_bounded_csv_in_zip')
+            item['archive_member']=files[0].filename
+            b=z.read(files[0])
+        if b.lstrip().startswith(b'<'):raise RuntimeError('html_or_xml_not_an_authorized_file_download')
         t=None;enc=None
-        for e in ('utf-8-sig','utf-16','cp1252'):
+        for e in ('utf-8-sig','utf-16','utf-16-le','utf-16-be','cp1252'):
           try:
             tt=b.decode(e)
             if '\x00' not in tt and not tt.lstrip().startswith(('<','{','[')) and '\n' in tt:t,enc=tt,e;break
