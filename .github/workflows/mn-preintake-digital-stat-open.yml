@@ -49,3 +49,5 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/src
           MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
         run: python -m mn_public_acquisition.digital_resistance_recovery readback
+
+# Confirm actual content format and handle ordinary CSV archives, without bypassing restrictions.
