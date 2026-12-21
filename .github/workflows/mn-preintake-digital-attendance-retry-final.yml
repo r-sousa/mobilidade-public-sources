@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install --disable-pip-version-check -r requirements.txt defusedxml==0.7.1 shapely==2.1.2 openpyxl==3.1.5
-      - name: Retry six documented transient resource errors
+      - name: Retry final three missing public resource IDs
         env:
           PYTHONPATH: ${{ github.workspace }}/src
           MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
@@ -26,11 +26,11 @@ jobs:
           python - <<'PY'
           from mn_public_acquisition.digital_terminal import preserve, udata, receipt
           slug='atendimentos-de-servicos-publicos'
-          selected={'64ddb2eb-10c8-45e8-abab-e51ab4b72264','77d144dc-5bd8-4922-b6d5-3ec46de3b1ab','95c9e737-6788-4de2-a015-3d631236c61d','ae9209f2-6e94-4021-86fd-57fcf12f17bb','c826bc57-f3c3-42b4-96d5-7d18d5659f6a','d16af118-c03c-4054-8611-3d3c57259227'}
+          selected={'e2216c56-a104-44be-8279-d009730f73a4','e85bae29-4c46-42ab-9677-70ffe9149566','eff2d815-0f53-45ae-a5ff-f0ae93808c46'}
           def fn(work):
               rows,info=udata(slug,'service-daily',work,only_ids=selected)
               got={a['resource_id'] for a in rows if a.get('resource_id')}
               info.update(state='ACQUIRED_VALIDATED' if selected<=got else 'ACQUIRED_PARTIAL' if got else 'HOLD',inventory_eligible=117,selected_ids=sorted(selected),preserved_ids=sorted(got),failed_ids=sorted(selected-got))
               return rows+[receipt(work,'attendance-final-retry',info,'https://dados.gov.pt/api/1/datasets/'+slug+'/')],info
-          preserve('terminal-attendance-retry',fn)
+          preserve('terminal-attendance-retry-last',fn)
           PY
