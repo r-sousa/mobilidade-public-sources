@@ -51,3 +51,5 @@ jobs:
         run: python -m mn_public_acquisition.digital_stat_territorial readback
 
 # Retry the reference parser using Portuguese parish-parent structure.
+
+# Recheck CAOP native municipality tables and explicit mainland aggregate
