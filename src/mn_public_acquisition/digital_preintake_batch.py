@@ -198,7 +198,7 @@ def main(batch):
     if not sink:print("PRIVATE_SINK_UNAVAILABLE; no repository write will be attempted",flush=True)
     selections=([(c,lambda w,c=c:europe(c,w)) for c in EU] if batch=="eurostat" else
                 [(c,lambda w,c=c:ine(c,w)) for c in INE] if batch=="ine" else
-                [(s,lambda w,s=s,k=k:udata(s,k,w)) for s,k in UDATA])
+                [(s,lambda w,s=s,k=k:udata(s,k,w)) for s,k in (UDATA[:3] if batch=="udata-services" else UDATA[3:])])
     results=[]; records=[]
     with tempfile.TemporaryDirectory(prefix="mn-preintake-") as root:
         base=Path(root)
@@ -245,7 +245,7 @@ def main(batch):
             upload_or_verify(REPO,rel,p,p.name,token,sha256(p),p.stat().st_size)
         print(f"BATCH {batch}: RELEASED_PRIVATE tag={tag} assets={len(records)} verified_manifest=1",flush=True)
 if __name__=="__main__":
-    if len(sys.argv)!=2 or sys.argv[1] not in ("eurostat","ine","udata"):raise SystemExit("select one named batch")
+    if len(sys.argv)!=2 or sys.argv[1] not in ("eurostat","ine","udata-services","udata-territory"):raise SystemExit("select one named batch")
     try: main(sys.argv[1])
     except Exception as e:
         print("BATCH FAILED: "+type(e).__name__,flush=True)
