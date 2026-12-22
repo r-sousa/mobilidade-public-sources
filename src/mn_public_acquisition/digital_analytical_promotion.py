@@ -160,8 +160,14 @@ def territorial(work):
         aa={n:next(a for a in refs(n,'source_native_resource') if a['asset_name'].endswith('.xlsx')) for n in (258,259)}
         def sheet(n,name):
             w=openpyxl.load_workbook(io.BytesIO(raw(aa[n])),read_only=True,data_only=True)
-            sh=w[name];rr=list(sh.values)
-            headeridx=next(i for i,row in enumerate(rr[:12]) if 'geocode' in [compact(x) for x in row])
+            candidates=[]
+            for sh in w:
+                sample=list(sh.iter_rows(min_row=1,max_row=15,values_only=True))
+                hi=next((i for i,row in enumerate(sample) if 'geocode' in [compact(x) for x in row]),None)
+                if hi is not None:candidates.append((int(sh.max_row or 0),sh.title,hi))
+            assert candidates,'No worksheet with explicit Geocode header'
+            candidates.sort(reverse=True);_,title,headeridx=candidates[0]
+            sh=w[title];rr=list(sh.values)
             head=[str(x) if x is not None else f'unnamed_{i}' for i,x in enumerate(rr[headeridx])]
             assert len(set(head))==len(head)
             geo=next(k for k in head if compact(k)=='geocode')
@@ -195,7 +201,7 @@ def performance(work):
         for f in fc['features']:
             props=f['properties']
             # F207 uses LAU codes; confirm membership by exact native key.
-            cid=mun_code(props.get('LAU_ID') or props.get('LAU_CODE') or props.get('GISCO_ID') or props.get('LAU_CODE_2024'),allow_parish=True)
+            gid=str(props.get('GISCO_ID',''));cid=gid[3:7] if props.get('CNTR_CODE')=='PT' and len(gid)>=7 else ''
             if not cid:
                 label=props.get('LAU_NAME') or props.get('NAME_LATN') or props.get('NAME')
                 cid=name_lookup(d).get(compact(label))
@@ -223,6 +229,48 @@ def performance(work):
             out.append(emit(work,a['asset_name'].split('__')[0]+'__norte-intersecting-tiles',res,{'source_set_id':'F291','input':provenance(a),'source_rows':table.num_rows,'boundary_tile_rows':sum(not x['strictly_inside_norte'] for x in res),'qualification':'Spatial intersection of native tile with 86-municipality GISCO F207 footprint; tile statistics unchanged, boundary tiles flagged and not allocated to Norte population/test count.'},'qualified_spatial_tile_consumer'));results.append({'F':291,'state':'PASS','asset':a['asset_name'],'rows':len(res)})
     except Exception as e:results.append({'F':291,'state':'HOLD','error':type(e).__name__+': '+str(e)[:150]})
     return finish(work,'performance',out,results)
+def service(work):
+    import openpyxl
+    out=[];results=[];d,norte=territory();lookup=name_lookup(d)
+    for n in (253,260,272):
+      data=[];coverage=[];unmatched=collections.Counter()
+      aa=refs(n,'source_native_resource')
+      aa=[a for a in aa if a['asset_name'].endswith('.xlsx')]
+      # First tranche: twelve most recent monthly workbook editions, all bounded annual workbook editions.
+      if n==253:
+          def period(a):
+              return max(re.findall(r'20[0-9]{2}(?:0[1-9]|1[0-2])',a.get('source_url','')) or ['000000'])
+          aa=sorted(aa,key=period,reverse=True)[:12]
+      for a in aa:
+        try:
+            w=openpyxl.load_workbook(io.BytesIO(raw(a)),read_only=True,data_only=True)
+            count=0
+            for sh in w:
+                it=iter(sh.values);first=[]
+                for i in range(15):
+                    try:first.append(next(it))
+                    except StopIteration:break
+                def field(row):
+                    hh=[compact(x) for x in row]
+                    return next((i for i,h in enumerate(hh) if h in ('concelho','municipio','nomeconcelho','nomemunicipio','designacaoconcelho')),None)
+                hi=next((i for i,r in enumerate(first) if field(r) is not None),None)
+                if hi is None:continue
+                h=first[hi];ii=field(h);fields=[str(x) if x is not None else f'unnamed_{i}' for i,x in enumerate(h)]
+                if len(set(fields))!=len(fields):continue
+                from itertools import chain
+                for index,r in enumerate(chain(first[hi+1:],it),hi+2):
+                    if ii>=len(r) or r[ii] is None:continue
+                    co=lookup.get(compact(r[ii]))
+                    if not co:unmatched['unresolved_municipality_label']+=1;continue
+                    if co not in norte:continue
+                    data.append({'source_set_id':source(n),'resource_id':a.get('producer_resource_id'),'source_asset_id':a['asset_id'],'source_url':a.get('source_url'),'worksheet':sh.title,'source_excel_row':index,'municipality_code':co,'nuts3_current_2024':norte[co]['nuts3'],'municipality':norte[co]['name'],'source_record':dict(zip(fields,r))});count+=1
+            coverage.append({'asset_id':a['asset_id'],'norte_rows':count,'state':'EXPLICIT_MUNICIPAL_ROWS' if count else 'NO_VERIFIED_MUNICIPAL_ROWS'})
+        except Exception as e:coverage.append({'asset_id':a['asset_id'],'state':'HOLD','error':type(e).__name__})
+      keys={(x['source_asset_id'],x['worksheet'],x['source_excel_row']) for x in data};assert len(keys)==len(data)
+      if data:out.append(emit(work,f'F{n}__municipal-service-edition-rows',data,{'source_set_id':source(n),'workbooks_tested':len(aa),'coverage':coverage,'unmatched':dict(unmatched),'qualification':'Edition-specific aggregate rows with explicit municipality match; not consolidated time series; do not sum overlapping worksheets, resources or annual/monthly editions.'},'qualified_edition_specific_service_consumer'))
+      results.append({'F':n,'state':'PASS_QUALIFIED_EDITION_ROWS' if data else 'HOLD_NO_EXPLICIT_MUNICIPAL_ROWS','rows':len(data),'workbooks_tested':len(aa),'coverage':coverage})
+    return finish(work,'service',out,results)
+
 def finish(work,batch,assets,results):
     info={'state':'QUALIFIED_CONSUMER_PRODUCTS' if assets else 'NO_CONSUMER_OUTPUT','batch':batch,'source_pin':PIN,'products':results,'consumer_assets':len(assets),'canonical_observations_delta':0,'rights_delta':0,'publication_delta':0,'qualification':'Consumer output only. No claims of canonical observation store admission, no public redistribution.'}
     return assets+[receipt(work,'promotion-'+batch,info,'verified private source manifests')],info
@@ -250,7 +298,7 @@ if __name__=='__main__':
     if not TOKEN or req('GET',f'{API}/repos/{REPO}',TOKEN).json().get('private') is not True:raise RuntimeError('private sink unavailable')
     buf=io.StringIO()
     with contextlib.redirect_stdout(buf):
-        preserve('promotion-'+batch,{'municipal':municipal,'regional':regional,'territorial':territorial,'performance':performance}[batch])
+        preserve('promotion-'+batch,{'municipal':municipal,'regional':regional,'territorial':territorial,'performance':performance,'service':service}[batch])
     m=re.findall(r'tag=(mn-preintake-digital-resistance-promotion-[a-z]+-[0-9a-f]{20})',buf.getvalue())
     if not m:raise RuntimeError('promotion tag missing')
     copy_tag(m[-1])

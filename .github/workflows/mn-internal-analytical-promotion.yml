@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        batch: [municipal, regional, territorial, performance]
+        batch: [territorial, performance, service]
     steps:
       - uses: actions/checkout@v4
         with:
