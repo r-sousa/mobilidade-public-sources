@@ -1,4 +1,4 @@
-name: MN CONET — official TED award result
+name: MN CONET — official TED daily XML package fallback
 on:
   push:
     branches: [mn-preintake-digital-20261221]
