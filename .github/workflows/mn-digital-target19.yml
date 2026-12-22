@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install --disable-pip-version-check -r requirements.txt defusedxml==0.7.1 openpyxl==3.1.5
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt defusedxml==0.7.1 openpyxl==3.1.5 shapely==2.1.2
       - run: command -v pdftotext || (sudo apt-get update && sudo apt-get install -y poppler-utils)
       - name: Acquire and validate municipal and regional public aggregates in private sink
         env:
