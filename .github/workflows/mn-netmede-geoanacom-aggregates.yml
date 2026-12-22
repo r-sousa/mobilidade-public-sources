@@ -28,4 +28,4 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}/src
           MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
-        run: python -m mn_public_acquisition.netmede_quarterly_reports
+        run: python -m mn_public_acquisition.netmede_geoanacom
