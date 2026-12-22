@@ -1,0 +1,50 @@
+name: MN digital continuation BASE and M-Lab
+on:
+  push:
+    branches: [mn-preintake-digital-20261221]
+    paths: ['.github/workflows/mn-digital-continuation.yml']
+permissions:
+  contents: read
+concurrency:
+  group: mn-digital-continuation-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-preintake-digital-20261221'
+    strategy:
+      fail-fast: false
+      matrix:
+        batch: [base, ted, country, subdivision1, city]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt defusedxml==0.7.1 shapely==2.1.2 beautifulsoup4 pdfplumber pyarrow ijson
+      - name: Acquire priority public source material and verify private release
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python -m mn_public_acquisition.digital_continuation ${{ matrix.batch }}
+  readback:
+    if: always() && github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-preintake-digital-20261221'
+    needs: recover
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt defusedxml==0.7.1 shapely==2.1.2 beautifulsoup4 pdfplumber pyarrow ijson
+      - name: Reconcile verified private manifests
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python -m mn_public_acquisition.digital_continuation readback
