@@ -1,0 +1,30 @@
+name: MN ANACOM — fixed Norte and BASE party reconciliation
+on:
+  push:
+    branches: [mn-preintake-digital-20261221]
+    paths: ['.github/workflows/mn-anacom-fixed-norte-base-check.yml']
+permissions:
+  contents: read
+jobs:
+  acquire:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-preintake-digital-20261221'
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [anacom_fixed_norte_join, conet_base_full_party_reconciliation]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt playwright openpyxl defusedxml shapely pillow pyproj pdfplumber
+      - run: python -m py_compile src/mn_public_acquisition/${{ matrix.worker }}.py
+      - name: Produce fixed Norte join or exact BASE party evidence
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python -m mn_public_acquisition.${{ matrix.worker }}
