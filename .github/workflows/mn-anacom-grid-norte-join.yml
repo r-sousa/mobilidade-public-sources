@@ -1,0 +1,30 @@
+name: MN ANACOM — Norte mobile portrayal and public TED fallback
+on:
+  push:
+    branches: [mn-preintake-digital-20261221]
+    paths: ['.github/workflows/mn-anacom-grid-norte-join.yml']
+permissions:
+  contents: read
+jobs:
+  acquire:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-preintake-digital-20261221'
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [anacom_grid_norte_join, anacom_conet_ted_award]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt playwright openpyxl defusedxml shapely pillow pyproj pdfplumber
+      - run: python -m py_compile src/mn_public_acquisition/${{ matrix.worker }}.py
+      - name: Produce exact territorial join or source notice acquisition
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python -m mn_public_acquisition.${{ matrix.worker }}
