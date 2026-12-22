@@ -27,6 +27,10 @@ def acquire(work):
             else:
                 for x in children:walk(x)
         walk(rootid)
+        legend,legend_url=get_json(ROOT+'/legend',{'f':'json'},max_bytes=15_000_000)
+        legend_summary=[{'layerId':x.get('layerId'),'layerName':x.get('layerName'),'legend':[{'label':v.get('label'),'values':v.get('values')} for v in x.get('legend',[])]} for x in legend.get('layers',[]) if x.get('layerId') in def_ids]
+        info['public_legend_labels']=legend_summary
+        assets.append(write_asset(work,'NETmede__public-legend.json',js([x for x in legend.get('layers',[]) if x.get('layerId') in def_ids]),legend_url,'JSON','producer_public_legend',{'layer_count':len(legend_summary)}))
         info['netmede_group']=group[0];info['leaf_layers']=[{'id':i,'path':paths(i)} for i in def_ids]
         assets.append(write_asset(work,'NETmede__public-service-layer-catalogue.json',js({'root':ROOT,'currentVersion':service.get('currentVersion'),'layers':info['leaf_layers'],'group':group[0],'serviceDescription':service.get('serviceDescription'),'copyrightText':service.get('copyrightText')}),url,'JSON','producer_public_service_metadata',{'leaf_layers':len(def_ids)}))
         # Every leaf under the explicit aggregate group, but only polygonal administrative data
@@ -35,7 +39,7 @@ def acquire(work):
             src=ROOT+'/'+str(i);c={'layer_id':i,'path':paths(i),'source_url':src,'state':'HOLD'}
             try:
                 meta,u=get_json(src,{'f':'json'},max_bytes=4_000_000)
-                flds=meta.get('fields',[]);c['geometry_type']=meta.get('geometryType');c['metadata_fields']=[{'name':f.get('name'),'alias':f.get('alias'),'type':f.get('type')} for f in flds];c['max_record_count']=meta.get('maxRecordCount');c['description']=meta.get('description');c['capabilities']=meta.get('capabilities');c['time_info']=meta.get('timeInfo');c['copyright']=meta.get('copyrightText')
+                flds=meta.get('fields',[]);c['geometry_type']=meta.get('geometryType');c['metadata_fields']=[{'name':f.get('name'),'alias':f.get('alias'),'type':f.get('type')} for f in flds];c['max_record_count']=meta.get('maxRecordCount');c['description']=meta.get('description');c['capabilities']=meta.get('capabilities');c['time_info']=meta.get('timeInfo');c['copyright']=meta.get('copyrightText');c['public_renderer']=meta.get('drawingInfo',{}).get('renderer');c['display_field']=meta.get('displayField');c['type_id_field']=meta.get('typeIdField');c['fields_domains']=[{'name':f.get('name'),'domain':f.get('domain')} for f in flds if f.get('domain')];c['html_popup_type']=meta.get('htmlPopupType');c['public_relationships']=meta.get('relationships');c['metric_attributes_exposed']=any(re.search(r'teste|download|upload|latenc|classe|interval|banda|veloc|median',norm(str(f.get('name'))+' '+str(f.get('alias')))) for f in flds);
                 # Explicitly avoid individual point tests. Polygon layer must have named admin geography.
                 geo=[f for f in flds if re.search(r'distrit|concelh|municip|fregues|nuts|dicofre|caop|dico|regiao|territor',norm(str(f.get('name'))+' '+str(f.get('alias'))))]
                 if meta.get('geometryType') not in ('esriGeometryPolygon',) or not geo:
@@ -56,6 +60,7 @@ def acquire(work):
                 ids=idset.get('objectIds') or [];oid=idset.get('objectIdFieldName')
                 if len(ids)!=n or len(set(ids))!=n or not oid:raise RuntimeError('count_ids_mismatch')
                 if oid not in allowed:allowed.append(oid)
+                if 'url' in [f.get('name') for f in flds]:allowed.append('url')
                 allrows=[]
                 size=min(500,meta.get('maxRecordCount') or 500)
                 ids=sorted(ids)
@@ -72,7 +77,7 @@ def acquire(work):
                 buf=io.StringIO();w=csv.DictWriter(buf,fieldnames=field_names,extrasaction='ignore');w.writeheader();w.writerows(allrows)
                 administrative_fields=[f['name'] for f in geo]
                 geography_profiles={field:{'distinct':len({str(a.get(field)) for a in allrows if a.get(field) is not None}),'nonmissing':sum(a.get(field) is not None for a in allrows),'sample':list(dict.fromkeys(str(a.get(field)) for a in allrows if a.get(field) is not None))[:8]} for field in administrative_fields}
-                c.update({'state':'ACQUIRED_VALIDATED_STRUCTURAL','rows':n,'fields':field_names,'administrative_fields':administrative_fields,'geography_profiles':geography_profiles,'object_id_field':oid,'unique_object_ids':n,'query_count_verified':True,'native_dates_or_bands_retained':True,'sample_rows':allrows[:2]})
+                c.update({'public_more_information_urls':list(dict.fromkeys(str(a.get('url')) for a in allrows if a.get('url')))[:10],'native_dates':sorted({str(a.get('data')) for a in allrows if a.get('data')}),'state':'ACQUIRED_VALIDATED_STRUCTURAL','rows':n,'fields':field_names,'administrative_fields':administrative_fields,'geography_profiles':geography_profiles,'object_id_field':oid,'unique_object_ids':n,'query_count_verified':True,'native_dates_or_bands_retained':True,'sample_rows':allrows[:2]})
                 name='NETmede__'+str(i)+'__'+filename('-'.join(paths(i)[-3:]))
                 assets.append(write_asset(work,name+'.csv',buf.getvalue().encode(),qurl,'CSV','public_aggregate_territorial_attributes',{'rows':n,'layer_id':i,'fields':field_names,'administrative_fields':administrative_fields,'geography_profiles':geography_profiles,'query_count_verified':True}))
                 assets.append(write_asset(work,name+'__layer-metadata.json',js(meta),src,'JSON','producer_public_layer_metadata',{'layer_id':i,'geometry_type':meta.get('geometryType'),'field_count':len(flds)}))
