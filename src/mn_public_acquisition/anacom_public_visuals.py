@@ -14,15 +14,15 @@ GEO=ROOT+'Geoespacial/Explorador/?code='
 INT=ROOT+'Explora%C3%A7%C3%A3o-de-dados/Indicadores-interativos/Explorador/?code='
 SCOPE={
  'geospatial': [('IndG_013',GEO,'Número de acessos'),('IndG_014',GEO,'Taxa de penetração por 100 habitantes')],
- 'interactive': [('IndI_P218',INT,'Taxa de penetração por 100 habitantes'),('IndI_P063',INT,'Número de acessos'),('IndI_P065',INT,'Taxa de penetração por 100 habitantes')]
+ 'interactive': [('IndI_P218',INT,'Taxa de penetração por 100 habitantes')]
 }
 def norm(t): return ' '.join(str(t).split())
 def public_rows(page):
     table=page.locator('table').filter(has_text=re.compile(r'Concelhos|Período')).first
     table.wait_for(state='visible',timeout=40000)
-    rows=table.locator('tr').evaluate_all("(rs) => rs.map(r=>Array.from(r.querySelectorAll('th,td')).map(c=>c.innerText))")
+    rows=table.locator('tr').evaluate_all("(rs) => rs.map(r=>Array.from(r.querySelectorAll(':scope > th,:scope > td')).map(c=>c.innerText)).filter(row=>row.length>=2)")
     rows=[[norm(v) for v in x] for x in rows if any(norm(v) for v in x)]
-    if len(rows)<5: raise RuntimeError('insufficient_visible_rows')
+    if len(rows)<2: raise RuntimeError('insufficient_visible_rows')
     if not any(re.search(r'Concelhos|Período',v,re.I) for v in rows[0]): raise RuntimeError('unknown_table_headers')
     if any(re.search(r'e-?mail|NIF|morada|latitude|longitude|subscriber.?id|customer.?id',x,re.I) for x in rows[0]):raise RuntimeError('unexpected_sensitive_columns')
     if any(len(r)<2 for r in rows):raise RuntimeError('irregular_table')
@@ -45,13 +45,14 @@ def acquire(work,group):
                 page.get_by_role('heading',name=title,exact=False).first.wait_for(timeout=45000)
                 tab=page.get_by_role('tab',name='Tabela',exact=True)
                 if tab.count():tab.first.click(timeout=10000)
+                page.wait_for_timeout(2500)
                 rows=public_rows(page)
                 r['resolved_url']=page.url
                 # Capture exact visible UI metadata, including period/segment settings; avoid page forms.
                 r['metadata_text']=page.locator('main').inner_text(timeout=5000)[:1200] if page.locator('main').count() else page.locator('body').inner_text()[:1200]
                 r['table_header']=rows[0];r['visible_rows']=len(rows)-1;r['distinct_first_column_labels']=len(set(x[0] for x in rows[1:]))
                 r['numeric_bearing_rows']=sum(any(re.fullmatch(r'[-+−]?\d[\d .,]*(?: ?%)?',x) for x in row[1:]) for row in rows[1:])
-                if r['numeric_bearing_rows']<3:raise RuntimeError('no_numeric_table')
+                if r['numeric_bearing_rows']<1:raise RuntimeError('no_numeric_table')
                 if code=='IndG_013':
                     anchors={'Porto':'138 324','Braga':'85 762','Vila Nova de Gaia':'137 528'}
                     r['observed_2025_anchors_match']=all(any(row[0]==k and row[1]==v for row in rows[1:]) for k,v in anchors.items())

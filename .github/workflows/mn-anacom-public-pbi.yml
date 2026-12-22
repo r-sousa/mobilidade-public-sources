@@ -1,0 +1,35 @@
+name: MN ANACOM STAT visual recovery and actual Power BI pilot
+on:
+  push:
+    branches: [mn-preintake-digital-20261221]
+    paths: ['.github/workflows/mn-anacom-public-pbi.yml']
+permissions:
+  contents: read
+jobs:
+  recover:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-preintake-digital-20261221'
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [geospatial, interactive, pbi, reports]
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt playwright openpyxl defusedxml shapely pillow pyproj pdfplumber
+      - if: matrix.group != 'reports'
+        run: python -m playwright install --with-deps chromium
+      - name: Acquire publicly displayed statistical content
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: |
+          case "${{ matrix.group }}" in
+            geospatial|interactive) python -m mn_public_acquisition.anacom_public_visuals "${{ matrix.group }}" ;;
+            *) python -m mn_public_acquisition.anacom_public_pbi "${{ matrix.group }}" ;;
+          esac
