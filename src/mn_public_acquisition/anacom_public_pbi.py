@@ -24,15 +24,20 @@ def pbi(work):
             page.wait_for_timeout(1500)
             axis=page.locator('[aria-label="Período"][role="listbox"]').first
             tick=axis.locator('text').evaluate_all("""es=>es.map(e=>{let b=e.getBoundingClientRect();return {text:e.textContent,x:b.left+b.width/2,width:b.width};}).filter(e=>e.width>0)""")
-            plot=page.locator('[aria-label="Plot area"][role="listbox"]').first.bounding_box()
-            if not plot or not tick:raise RuntimeError('no_plot_or_ticks')
+            axisbox=axis.bounding_box(timeout=10000)
+            if not axisbox or not tick:raise RuntimeError('no_axis_or_ticks')
+            # Tooltip overlay and visible time-axis are public visual geometry. Derive a hover position inside the observed plot; label match is mandatory.
+            overlays=page.locator('rect.tooltip-overlay').evaluate_all("es=>es.map(e=>{let b=e.getBoundingClientRect();return {x:b.x,y:b.y,width:b.width,height:b.height};}).filter(b=>b.width>20&&b.height>20)")
+            plot=next((b for b in overlays if abs(b['x']-axisbox['x'])<40 and b['y']<axisbox['y']),None)
+            hover_y=plot['y']+plot['height']/2 if plot else axisbox['y']-.36*axisbox['width']
+            info['axis_geometry']=axisbox;info['overlay_geometry']=plot;info['hover_y']=hover_y
             # Verify chart label and tooltip period at every point; never infer from pixel position.
             rows=[]
             for t in tick[:32]:
                 m=re.search(r'(20\d\d T[1-4])',t['text'])
                 if not m:continue
                 period=m.group(1)
-                page.mouse.move(t['x'],plot['y']+plot['height']/2)
+                page.mouse.move(t['x'],hover_y)
                 try:
                     page.locator('.tooltip-header').filter(has_text=period).wait_for(state='visible',timeout=2500)
                     tt=page.locator('.tooltip-data-container').last
@@ -47,7 +52,7 @@ def pbi(work):
             rows=list(uniq.values())
             # Public aria labels on the pie and card; preserve exact visible semantics and format.
             labels=page.locator('[aria-label]').evaluate_all("""es=>es.map(e=>({label:e.getAttribute('aria-label'),role:e.getAttribute('role')})).filter(x=>x.label&&(/Comercialização (Pacote|Single play)\. Acessos/i.test(x.label)||/^(accesses,|clients,|in 100 families,|DestaqueAcessosVelocidade|YoY var\.)/i.test(x.label)))""")
-            selected=page.locator('[role="combobox"][aria-label="Período"]').first.inner_text()
+            selected=page.locator('[role="combobox"][aria-label="Período"]').first.inner_text(timeout=5000) if page.locator('[role="combobox"][aria-label="Período"]').count() else 'UNRESOLVED_FILTER'
             info.update({'filter_period':clean(selected),'visible_axis_ticks':len(tick),'tooltip_records':len(rows),'public_accessible_labels':labels,'coverage':'Visible time-axis ticks only; scrollbar may contain additional periods; no exhaustive series claim.','observed_2022T4_anchor_pass':any(x['period']=='2022 T4' and x['value']==4472779 for x in rows)})
             if len(rows)>=3 and info['observed_2022T4_anchor_pass']:
                 assets.append(write_asset(work,'ANACOM-REP-Y5V2__pbi-public-tooltip-values.jsonl',(''.join(json.dumps(x,ensure_ascii=False)+'\n' for x in rows)).encode(),PBI,'JSONL','public_pbi_visual_tooltip_values',{'rows':len(rows),'periods':[x['period'] for x in rows],'observed_anchor_pass':True}))
