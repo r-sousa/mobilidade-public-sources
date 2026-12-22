@@ -67,7 +67,7 @@ def pbi_table(work):
     assets=[];values={}
     with sync_playwright() as pw:
         browser=pw.chromium.launch(headless=True)
-        page=browser.new_page(viewport={'width':1363,'height':940},locale='en-US')
+        page=browser.new_page(viewport={'width':1363,'height':940},locale='pt-PT')
         try:
             safe_goto(page,PBI)
             page.locator('[aria-label="Período"][role="listbox"]').wait_for(state='visible',timeout=60000)
@@ -75,12 +75,13 @@ def pbi_table(work):
                 item={'segment':segment}
                 try:
                     for label,wanted in zip(('Residencial','Não residencial'),flags):
-                        cb=page.get_by_role('checkbox',name=label,exact=True)
+                        cb=page.get_by_role('button',name=label,exact=True)
+                        if not cb.count():cb=page.get_by_role('checkbox',name=label,exact=True)
                         cb.wait_for(state='visible',timeout=15000)
-                        checked=cb.get_attribute('aria-checked')
+                        checked=cb.get_attribute('aria-pressed') or cb.get_attribute('aria-checked')
                         if checked not in ('true','false'):raise RuntimeError('unresolved_filter_state')
                         if (checked=='true')!=wanted:cb.click(timeout=10000)
-                        if cb.get_attribute('aria-checked')!=str(wanted).lower():raise RuntimeError('filter_state_mismatch')
+                        if (cb.get_attribute('aria-pressed') or cb.get_attribute('aria-checked'))!=str(wanted).lower():raise RuntimeError('filter_state_mismatch')
                     page.wait_for_timeout(1400)
                     period=clean(page.get_by_role('combobox',name='Período',exact=True).first.inner_text())
                     axis=page.locator('[aria-label="Período"][role="listbox"]').first.bounding_box()
@@ -158,7 +159,8 @@ def parse_municipal(rows,period,dimension):
         if not name or not value:raise RuntimeError('missing_source_cell')
         if not (NUM.fullmatch(value) or value in ('-','—','–','..','…','n.d.','N.D.','x','X')):raise RuntimeError('unrecognized_value_label')
         payload.append([name,period,dimension,value])
-    if len(payload)!=308 or len({r[0] for r in payload})!=308:raise RuntimeError('municipal_universe_count_'+str(len(payload)))
+    if not 1<=len(payload)<=308 or len({r[0] for r in payload})!=len(payload):raise RuntimeError('invalid_municipal_keys_'+str(len(payload)))
+    if len(payload)!=308 and dimension!='HFC':raise RuntimeError('municipal_universe_count_'+str(len(payload)))
     return payload
 def geo_tables(work,code):
     title,topic=GEO_SCOPE[code];url=GEO+code
@@ -202,7 +204,7 @@ def geo_tables(work,code):
                             if mode!='Total' and mode not in page.locator('body').inner_text()[:1800]:raise RuntimeError('technology_selection_not_visible')
                             raw.append({'period':period,'dimension':mode,'rows':rows})
                             out.extend(data)
-                            info['captures'].append({'period':period,'dimension':mode,'rows':len(data),'state':'ACQUIRED_VALIDATED','header':rows[0]})
+                            info['captures'].append({'period':period,'dimension':mode,'rows':len(data),'state':'ACQUIRED_VALIDATED' if len(data)==308 else 'ACQUIRED_PARTIAL_SOURCE_UNIVERSE','unobserved_municipalities':308-len(data),'header':rows[0]})
                         except Exception as e:info['captures'].append({'period':period,'dimension':mode,'state':'HOLD','error':err(e)})
                         page.wait_for_timeout(600)
                     # Preserve producer native workbook for current/default or final period as exact additional evidence.
@@ -225,8 +227,8 @@ def geo_tables(work,code):
                 finally:page.close()
         finally:browser.close()
     keys={(r[0],r[1],r[2]) for r in out}
-    ok=sum(x.get('state')=='ACQUIRED_VALIDATED' for x in info['captures'])
-    info.update({'rows':len(out),'unique_municipality_period_dimension_keys':len(keys),'successful_filter_tables':ok,'state':'ACQUIRED_VALIDATED' if out and len(keys)==len(out) and ok==len(info['captures']) else ('ACQUIRED_PARTIAL' if out else 'HOLD_VISUAL_EXTRACTION')})
+    ok=sum(x.get('state') in ('ACQUIRED_VALIDATED','ACQUIRED_PARTIAL_SOURCE_UNIVERSE') for x in info['captures'])
+    info.update({'rows':len(out),'unique_municipality_period_dimension_keys':len(keys),'successful_filter_tables':ok,'state':'ACQUIRED_VALIDATED' if out and len(keys)==len(out) and ok==len(info['captures']) and all(x.get('state')=='ACQUIRED_VALIDATED' for x in info['captures']) else ('ACQUIRED_PARTIAL' if out else 'HOLD_VISUAL_EXTRACTION')})
     if out and len(keys)==len(out):
         assets.append(write_asset(work,code+'__municipal-filtered-tables.csv',csv_bytes(['municipality_producer_label','period_label','dimension_selection','raw_display_value'],out),url,'CSV','public_municipal_visual_table_transcription',{'rows':len(out),'keys':len(keys),'tables':ok,'periods':sorted({r[1] for r in out}),'dimension_selections':sorted({r[2] for r in out})}))
         assets.append(write_asset(work,code+'__municipal-raw-tables.json',js_bytes(raw),url,'JSON','source_displayed_table_rows_with_headers',{'tables':len(raw),'rows':len(out)}))
