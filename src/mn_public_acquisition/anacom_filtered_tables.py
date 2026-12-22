@@ -33,15 +33,12 @@ def safe_goto(page,url):
 def pbi_rows(page):
     # The table is virtualized. Read current displayed cells, scroll through UI,
     # and keep stable source row keys rather than assuming viewport completeness.
-    table=page.get_by_role('table').filter(has_text=re.compile(r'Período')).last
+    table=page.locator('.interactive-grid[role="grid"]').filter(has_text=re.compile(r'Período')).last
     table.wait_for(state='visible',timeout=30000)
     seen={};unchanged=0
     for _ in range(24):
-        row_cells=[]
-        for row in table.get_by_role('row').all():
-            cells=row.get_by_role('cell').all()
-            if len(cells)<2:cells=row.get_by_role('gridcell').all()
-            if len(cells)>=2:row_cells.append([clean(x.inner_text(timeout=3000)) for x in cells])
+        row_cells=table.locator('[role="row"]').evaluate_all("es=>es.map(r=>Array.from(r.querySelectorAll('[role=columnheader],[role=rowheader],[role=gridcell]')).map(c=>c.innerText))")
+        row_cells=[[clean(x) for x in row] for row in row_cells]
         before=len(seen)
         for row in row_cells:
             if len(row)==2 and PERIOD.fullmatch(row[0]) and re.fullmatch(r'\d[\d ]*',row[1]):

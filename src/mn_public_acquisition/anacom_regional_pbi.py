@@ -24,24 +24,22 @@ def toggle(page,label):
     if b.get_attribute('aria-pressed')!='true':raise RuntimeError('toggle_not_verified_'+label)
 def read_table(page,metric,expected,unit):
     # Table mode only, not the underlying dataset. Role-based rows are virtualized.
-    table=page.locator('table,[role="table"],[role="grid"]').filter(has_text=re.compile(metric,re.I)).filter(has_text=re.compile('Região',re.I)).last
+    table=page.locator('.interactive-grid[role="grid"]').filter(has_text=re.compile(metric,re.I)).last
     table.wait_for(state='visible',timeout=25000)
     found={};stale=0;header=False
     for _ in range(20):
-        rows=table.get_by_role('row').all()
+        rows=table.locator('[role="row"]').evaluate_all("es=>es.map(r=>Array.from(r.querySelectorAll('[role=columnheader],[role=rowheader],[role=gridcell]')).map(c=>c.innerText))")
         before=len(found)
         for row in rows:
-            text=clean(row.inner_text(timeout=3000))
-            if 'Região' in text and metric.lower() in text.lower():header=True
-            # Region labels are exact table keys previously verified for NUTS 2024.
-            for name in sorted(expected,key=len,reverse=True):
-                if not text.startswith(name+' '):continue
-                raw=text[len(name):].strip()
-                pattern=r'\d{1,3}[.,]\d+%' if unit=='percent' else r'\d[\d ]*'
-                if not re.fullmatch(pattern,raw):continue
-                if unit=='percent' and not 0<=float(raw.rstrip('%').replace(',','.'))<=100:raise RuntimeError('invalid_percent')
-                if name in found and found[name]!=raw:raise RuntimeError('unstable_table_value')
-                found[name]=raw;break
+            if len(row)!=2:continue
+            name,raw=map(clean,row)
+            if name=='Região' and raw.lower()==metric.lower():header=True;continue
+            if name not in expected:continue
+            pattern=r'\d{1,3}[.,]\d+%' if unit=='percent' else r'\d[\d ]*'
+            if not re.fullmatch(pattern,raw):continue
+            if unit=='percent' and not 0<=float(raw.rstrip('%').replace(',','.'))<=100:raise RuntimeError('invalid_percent')
+            if name in found and found[name]!=raw:raise RuntimeError('unstable_table_value')
+            found[name]=raw
         if set(found)==expected:break
         stale=stale+1 if len(found)==before else 0
         if stale>=3:break
@@ -87,7 +85,7 @@ def acquire(work,group):
             combo.wait_for(state='visible',timeout=60000)
             combo.click()
             page.get_by_role('option').filter(has_text=PERIOD).first.wait_for(timeout=15000)
-            options=[clean(x.inner_text()) for x in page.get_by_role('option').all()]
+            options=[clean(x.text_content() or '') for x in page.get_by_role('option').all()]
             periods=sorted(set(x for x in options if PERIOD.fullmatch(x)),reverse=True)
             page.keyboard.press('Escape')
             # Prioritize the newest year of available quarters; explicit bounded window.
