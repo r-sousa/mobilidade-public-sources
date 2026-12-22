@@ -1,4 +1,4 @@
-name: MN ANACOM territorial recovery — validation and data
+name: MN ANACOM territorial recovery — calibrated ranges and campaign aggregates
 on:
   push:
     branches: [mn-preintake-digital-20261221]
@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        group: [netmede, qos, coverage]
+        group: [netmede, qos]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

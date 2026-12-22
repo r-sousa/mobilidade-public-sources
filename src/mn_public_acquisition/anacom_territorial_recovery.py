@@ -3,7 +3,7 @@ NET.mede: diagnose exact producer images preserved previously; recover only veri
 Controlled QoS: public professional ANACOM tests, aggregate by public municipality; no raw point or subscriber data saved.
 Coverage: metadata plus public operator coverage polygons when declared aggregate coverage footprints, not networks or address data.
 """
-import base64,csv,hashlib,io,json,math,os,re,statistics,sys,unicodedata
+import base64,csv,hashlib,io,json,math,os,re,statistics,sys,unicodedata,datetime
 from collections import Counter,defaultdict
 from PIL import Image
 from shapely.geometry import Polygon,Point
@@ -45,7 +45,7 @@ def sample(im,ex,pts,colors):
         if n>=8 and color in colors:matched.append(colors[color])
     vals=Counter(matched);return (next(iter(vals)) if len(vals)==1 and sum(vals.values())>=3 else None),dict(vals),[{'rgba':list(c),'n':n} for c,n in seen.most_common(5)]
 def netmede(work):
-    a=[];info={'producer':'ANACOM','source_url':ROOT,'scope':'Same exact prior public map PNGs, readback by SHA256; exact RGB colors with nonzero alpha and official swatch/renderer agreement. No hidden metric attribute requests.','layers':[]}
+    a=[];info={'producer':'ANACOM','source_url':ROOT,'scope':'Same exact prior public map PNGs, readback by SHA256; Calibrated map-render palette: mutually unique nearest official renderer AND legend RGB, max per-channel difference 5, common high-frequency RGB in both independently sized map renders, no ambiguous assignments. No hidden metric attribute requests.','layers':[]}
     read,by=oldrelease(OLD);lread,lby=oldrelease(LEG)
     legname=next(k for k in lby if 'public-legend.json' in k);legend=json.loads(lread(legname));legs={x['layerId']:x['legend'] for x in legend}
     for i in IDS:
@@ -73,6 +73,24 @@ def netmede(work):
                 hi=Counter(im.getdata());matched=sum(n for col,n in hi.items() if col[:3] in colors and col[3]>0)
                 rasters.append((im,ex))
                 meta.setdefault('render_profiles',[]).append({'name':name,'sha256':by[name]['sha256'],'dominant':histogram(im),'exact_legend_rgb_nonzero_alpha_pixels':matched,'total_pixels':im.width*im.height})
+            # ArcGIS PNG encoder has stable 1-5 channel shifts. Calibrate only dominant
+            # opaque/semi-opaque RGB occurring in both resolutions, independently matched
+            # against both official palettes. Large colour separation avoids ambiguity.
+            def close_match(rgb,palette):
+                ds=sorted((max(abs(a-b) for a,b in zip(rgb,k)),v,k) for k,v in palette.items())
+                if ds and ds[0][0]<=5 and (len(ds)==1 or ds[1][0]>ds[0][0]+10):return ds[0]
+                return None
+            pal=[]
+            for im,ex in rasters:
+                hist=Counter(c for c in im.getdata() if c[3]>=150);pal.append({k[:3] for k,n in hist.items() if n>=1000})
+            common=pal[0]&pal[1];colors={};cal=[]
+            if not conflicts:
+                for c in sorted(common):
+                    e=close_match(c,expected);l=close_match(c,swatches)
+                    if e and l and e[1]==l[1]:
+                        colors[c]=e[1];cal.append({'render_rgb':c,'label':e[1],'renderer_rgb':e[2],'swatch_rgb':l[2],'max_channel_error_renderer':e[0],'max_channel_error_legend':l[0]})
+            if len(set(colors.values()))!=len(colors):raise RuntimeError('nonunique_palette_calibration')
+            meta['calibrated_render_palette']=cal
             feats,fu=get_json(src+'/query',{'f':'json','where':'1=1','geometry':','.join(map(str,BBOX)),'geometryType':'esriGeometryEnvelope','inSR':4326,'spatialRel':'esriSpatialRelIntersects','returnGeometry':'true','outSR':4326,'outFields':'objectid,concelho,data','maxAllowableOffset':0.00005},max_bytes=60000000)
             fs=feats.get('features',[])
             if feats.get('exceededTransferLimit') or len(fs)<250 or len(fs)>278:raise RuntimeError('unexpected_mainland_polygon_count')
@@ -103,7 +121,7 @@ def netmede(work):
         except Exception as e:meta['error']=failure(e)
         info['layers'].append(meta)
     info['class_values']=sum(x.get('class_values',0) for x in info['layers']);info['rows']=sum(x.get('rows',0) for x in info['layers']);info['state']='ACQUIRED_PUBLIC_CLASS_VALUES' if info['class_values'] else 'NO_PUBLIC_CLASS_VALUES_ACQUIRED'
-    info['qualification']='Only published ranges, not exact measured speeds or counts. No guessed color mapping or hidden attribute retrieval.'
+    info['qualification']='Only published ranges, not exact measured speeds or counts. Calibrated by stable dual-render palette and mutually unique nearest official legend and renderer; no inferred exact values.'
     a.append(receipt(work,'netmede-verified-portrayal-diagnostics',info,ROOT));return a,info
 
 def writecsv(work,name,rows,url,role,profile):
@@ -162,8 +180,8 @@ def public_qos(work):
             if m.get('geometryType')!='esriGeometryPoint':raise RuntimeError('expected_published_controlled_point_layer')
             eligible=[x for x in f if not isprivate(x['name']+' '+str(x.get('alias'))) and x['type'] not in ('esriFieldTypeGeometry','esriFieldTypeGUID','esriFieldTypeGlobalID','esriFieldTypeOID','esriFieldTypeBlob','esriFieldTypeRaster')]
             geo=[x['name'] for x in eligible if re.search(r'concelh|municip',norm(x['name']+' '+str(x.get('alias'))))]
-            period=[x['name'] for x in eligible if re.search(r'(^data$|^ano$|^date$|periodo|trimestre|campanha|estudo)',norm(x['name']))]
-            measures=[x for x in eligible if re.search(r'download|upload|latenc|delay|jitter|velocidade|debito|throughput|sucesso|resultad|qualidade|estado|status|acessibil|retenc|chamada|^dl$|^ul$',norm(x['name']+' '+str(x.get('alias')))) and x['name'] not in geo+period]
+            period=[x['name'] for x in eligible if x['type']=='esriFieldTypeDate' or re.search(r'(^data$|^ano$|^date$|periodo|trimestre|campanha|estudo|tecnologia|technology)',norm(x['name']+' '+str(x.get('alias'))))]
+            measures=[x for x in eligible if re.search(r'download|upload|latenc|delay|jitter|velocidade|debito|throughput|sucesso|resultad|qualidade|estado|status|duracao|acessibil|retenc|chamada|^dl$|^ul$',norm(x['name']+' '+str(x.get('alias')))) and x['name'] not in geo+period]
             r['public_metric_fields']=measures;r['municipal_fields']=geo;r['period_fields']=period
             # Publicly exposed renderer fields also count only if actually present in field list
             # and represent a measurement/result (not geometry, date or private identifier).
@@ -180,26 +198,37 @@ def public_qos(work):
                     g=feat['geometry'];p=Point(g['x'],g['y']);ix=[int(k) for k in tree.query(p,predicate='within')]
                     if len(ix)==1:name=names[ix[0]]
                 if not name:missing_geo+=1;continue
-                pb=tuple(str(at.get(k) or '') for k in period)
+                def period_value(k):
+                    v=at.get(k)
+                    if next(x['type'] for x in eligible if x['name']==k)=='esriFieldTypeDate':
+                        try:return str(datetime.datetime.fromtimestamp(float(v)/1000,datetime.timezone.utc).year) if v is not None else 'UNKNOWN_YEAR'
+                        except (ValueError,TypeError,OverflowError,OSError):return 'UNKNOWN_YEAR'
+                    return str(v) if v is not None and v!='' else 'UNSPECIFIED'
+                pb=tuple(period_value(k) for k in period)
                 for mf in measures:
                     v=at.get(mf['name'])
                     if v is not None and v!='':groups[(name,pb,mf['name'])].append(v)
             rows=[]
             for (name,pb,field),vals in sorted(groups.items()):
                 alias=next(x.get('alias') for x in measures if x['name']==field)
-                base={'layer_id':layer,'operator':op,'controlled_service':kind,'municipality_source_label':name,'period_fields':json.dumps(dict(zip(period,pb)),ensure_ascii=False),'metric_source_field':field,'metric_source_alias':alias,'n_valid':len(vals)}
-                if all(isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) for v in vals):
+                base={'layer_id':layer,'operator':op,'controlled_service':kind,'municipality_source_label':name,'period_fields':json.dumps({(k+'_utc_year' if next(x['type'] for x in eligible if x['name']==k)=='esriFieldTypeDate' else k):v for k,v in zip(period,pb)},ensure_ascii=False),'metric_source_field':field,'metric_source_alias':alias,'n_valid':len(vals)}
+                mf=next(x for x in measures if x['name']==field);domain=mf.get('domain') or {}
+                if domain.get('type')=='codedValue':
+                    code_names={str(x['code']):x['name'] for x in domain.get('codedValues',[])}
+                    for val,count in sorted(Counter(str(v) for v in vals).items()):
+                        rows.append({**base,'aggregation':'category_count','source_category':val,'category_label':code_names.get(val,'UNMAPPED_SOURCE_CODE'),'category_count':count})
+                elif all(isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) for v in vals):
                     rows.append({**base,'aggregation':'count_mean_median_min_max_source_unit','mean':statistics.fmean(vals),'median':statistics.median(vals),'min':min(vals),'max':max(vals)})
                 else:
                     for val,count in Counter(str(v) for v in vals).items():
                         if len(val)<=120:rows.append({**base,'aggregation':'category_count','source_category':val,'category_count':count})
             if rows:
                 a.append(writecsv(work,f'qos__{layer}__municipal-measurement-aggregates.csv',rows,src,'derived_from_public_ANACOM_controlled_measurements_municipal_aggregates',{'rows':len(rows),'source_records':n,'unmatched_municipal_records':missing_geo,'municipalities':len(set(x['municipality_source_label'] for x in rows)),'fields':[x['name'] for x in measures]}))
-            r.update({'state':'ACQUIRED_CONTROLLED_QOS_MUNICIPAL_AGGREGATES' if rows else 'NO_ATTRIBUTABLE_MEASUREMENTS','source_records':n,'unmatched_municipal_records':missing_geo,'rows':len(rows),'municipalities':len(set(x['municipality_source_label'] for x in rows)),'sample_aggregates':rows[:6]})
+            r.update({'state':'ACQUIRED_CONTROLLED_QOS_MUNICIPAL_AGGREGATES' if rows else 'NO_ATTRIBUTABLE_MEASUREMENTS','source_records':n,'unmatched_municipal_records':missing_geo,'rows':len(rows),'municipalities':len(set(x['municipality_source_label'] for x in rows)),'sample_aggregates':rows[:6],'municipality_labels':sorted(set(x['municipality_source_label'] for x in rows)),'period_groups':sorted(set(x['period_fields'] for x in rows)),'source_measure_fields':sorted(set(x['metric_source_field'] for x in rows))})
         except Exception as e:r['error']=failure(e)
         info['layers'].append(r)
     info['municipal_aggregate_rows']=sum(x.get('rows',0) for x in info['layers']);info['state']='ACQUIRED_CONTROLLED_QOS_MUNICIPAL_AGGREGATES' if info['municipal_aggregate_rows'] else ('ACQUIRED_MUNICIPAL_STUDY_INVENTORY_ONLY' if reportrows else 'NO_CONTROLLED_QOS_DATA')
-    info['qualification']='Only controlled-study samples; no extrapolation to population or broadband coverage. Source alias/unit retained; numeric aggregation is provisional until domains and units verified.'
+    info['qualification']='Only controlled-study samples; no extrapolation to population or broadband coverage. Source alias/unit retained; coded domains represented by category counts, not means; timestamp converted to UTC calendar year, campaign and published technology retained. No inferred date or extrapolation.'
     a.append(receipt(work,'anacom-controlled-qos-territorial',info,MON));return a,info
 
 def coverage(work):
@@ -230,7 +259,7 @@ def coverage(work):
     info['state']='PUBLIC_COVERAGE_SOURCE_CANDIDATES_VERIFIED';a.append(receipt(work,'anacom-coverage-published-service-candidates',info,PUB));return a,info
 
 if __name__=='__main__':
-    mode=sys.argv[1];fun={'netmede':netmede,'qos':public_qos,'coverage':coverage}[mode];batch='anacom-territorial-recovery-'+mode;result={}
+    mode=sys.argv[1];fun={'netmede':netmede,'qos':public_qos,'coverage':coverage}[mode];batch='anacom-territorial-calibrated-'+mode;result={}
     def f(work):
         a,i=fun(work)
         sig=hashlib.sha256(json.dumps(sorted([{'name':x['asset_name'],'sha256':x['sha256'],'bytes':x['bytes']} for x in a],key=lambda x:x['name']),sort_keys=True,separators=(',',':')).encode()).hexdigest()
