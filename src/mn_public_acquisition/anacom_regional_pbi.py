@@ -2,7 +2,7 @@
 ANACOM REP-B5L7, NUTS 2024. Source labels and exact displayed values only.
 No hidden model, private interface, or native export workaround.
 """
-import csv, hashlib, io, json, re, sys, time
+import csv, hashlib, io, json, os, re, sys, time
 from playwright.sync_api import sync_playwright
 from mn_public_acquisition.anacom_filtered_tables import clean, err, csv_bytes, js_bytes, safe_goto
 from mn_public_acquisition.digital_icnf_historical import preserve
@@ -20,7 +20,15 @@ PERIOD=re.compile(r'^20\d\d T[1-4]$')
 def toggle(page,label):
     b=page.get_by_role('button',name=label,exact=True)
     b.wait_for(state='visible',timeout=30000)
-    if b.get_attribute('aria-pressed')!='true':b.click();page.wait_for_timeout(1500)
+    if b.get_attribute('aria-pressed')!='true':
+        try:b.click(timeout=4500)
+        except Exception:
+            # Same visible slicer control, pointer click using its rendered bounds.
+            # Do not force clicks or bypass overlays; verify the selected state.
+            box=b.bounding_box()
+            if not box:raise
+            page.mouse.click(box['x']+box['width']/2,box['y']+box['height']/2)
+        page.wait_for_timeout(1500)
     if b.get_attribute('aria-pressed')!='true':raise RuntimeError('toggle_not_verified_'+label)
 def read_table(page,metric,expected,unit):
     # Table mode only, not the underlying dataset. Role-based rows are virtualized.
@@ -90,11 +98,18 @@ def acquire(work,group):
             page.keyboard.press('Escape')
             # Prioritize the newest year of available quarters; explicit bounded window.
             # Earlier options are logged for a subsequent historical run.
-            target=periods[:4]
+            target=periods if os.environ.get('MN_ANACOM_ALL_VISIBLE_PERIODS')=='1' else periods[:4]
             if not target:raise RuntimeError('period_menu_empty')
             info['offered_visible_periods']=periods;info['target_periods']=target
             for period in target:
                 try:
+                    # Fresh report canvas for the missing-level probe; prevents
+                    # focus-mode exit state and other slicer selections persisting.
+                    page.close()
+                    page=browser.new_page(viewport={'width':1363,'height':940},locale='pt-PT')
+                    safe_goto(page,url)
+                    combo=page.get_by_role('combobox',name='Descricao_PT',exact=True)
+                    combo.wait_for(state='visible',timeout=60000)
                     current=clean(combo.inner_text())
                     if period not in current:
                         combo.click();page.get_by_role('option',name=period,exact=True).click(timeout=15000)
@@ -102,7 +117,10 @@ def acquire(work,group):
                     if period not in clean(combo.inner_text()):raise RuntimeError('period_filter_not_verified')
                 except Exception as e:
                     info['captures'].append({'period':period,'state':'HOLD','error':err(e)});continue
-                for level,regions,toggle_name in [('NUTS2',REGIONS_II,'NUTSII 2024'),('NUTS3',REGIONS_III,'NUTSIII 2024')]:
+                levels=[('NUTS2',REGIONS_II,'NUTSII 2024'),('NUTS3',REGIONS_III,'NUTSIII 2024')]
+                if os.environ.get('MN_ANACOM_COMPLEMENTARY_ONLY')=='1':
+                    levels=levels[:1] if group=='coverage' else levels[1:]
+                for level,regions,toggle_name in levels:
                     try:toggle(page,toggle_name)
                     except Exception as e:
                         info['captures'].append({'period':period,'level':level,'state':'HOLD','error':err(e)});continue
@@ -118,6 +136,9 @@ def acquire(work,group):
                                 if float(data.get('Norte','0%').replace(',','.').rstrip('%'))!=anchor:raise RuntimeError('norte_manual_anchor_mismatch')
                             if group=='premises' and period=='2026 T3' and level=='NUTS2' and tech=='RAV' and int(data.get('Norte','0').replace(' ',''))!=2008839:raise RuntimeError('premises_manual_anchor_mismatch')
                             if group=='accesses' and period=='2026 T3' and level=='NUTS2' and int(data.get('Norte','0').replace(' ',''))!=1504531:raise RuntimeError('access_manual_anchor_mismatch')
+                            if level=='NUTS3' and period=='2026 T3' and group in ('premises','accesses') and (group=='accesses' or tech=='RAV'):
+                                anchor=2008839 if group=='premises' else 1504531
+                                if sum(int(data[x].replace(' ','')) for x in NORTE_III)!=anchor:raise RuntimeError('nuts3_norte_total_anchor_mismatch')
                             out.extend([[period,level,tech,metric,region,value,unit] for region,value in sorted(data.items())])
                             c.update({'rows':len(data),'expected':len(regions),'missing_regions':sorted(regions-set(data)),'state':'ACQUIRED_VALIDATED' if set(data)==regions else 'ACQUIRED_PARTIAL'})
                         except Exception as e:
@@ -129,7 +150,7 @@ def acquire(work,group):
         except Exception as e:info['error']=err(e)
         finally:browser.close()
     keys={(r[0],r[1],r[2],r[3],r[4]) for r in out}
-    expected_tables=len(info.get('target_periods',[]))*2*(3 if group in ('coverage','premises') else 1)
+    expected_tables=len(info.get('target_periods',[]))*(1 if os.environ.get('MN_ANACOM_COMPLEMENTARY_ONLY')=='1' else 2)*(3 if group in ('coverage','premises') else 1)
     complete=sum(c.get('state')=='ACQUIRED_VALIDATED' for c in info['captures'])
     info.update({'rows':len(out),'unique_keys':len(keys),'norte_nuts3_rows':sum(r[1]=='NUTS3' and r[4] in NORTE_III for r in out),'norte_nuts2_rows':sum(r[1]=='NUTS2' and r[4]=='Norte' for r in out),'complete_tables':complete,'expected_tables':expected_tables,'state':'ACQUIRED_VALIDATED' if out and complete==expected_tables and len(keys)==len(out) else ('ACQUIRED_PARTIAL' if out else 'HOLD_TABLES')})
     if out and len(keys)==len(out):
