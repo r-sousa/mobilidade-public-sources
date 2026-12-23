@@ -36,3 +36,4 @@ jobs:
 # Retry with schema-driven exact code discovery, no inferred spatial membership.
 
 # Require the now-confirmed literal BGRI2021 field, retain reference exceptions.
+# Accept official exact alphanumeric parish-union identifiers in BGRI2021 source codes.

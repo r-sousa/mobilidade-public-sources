@@ -71,7 +71,7 @@ def run(w):
  con.close();path.unlink();assert reference,'exact BGRI identifier field not found; see schema and candidate diagnostics';info['bgri_mainland_distinct_codes']=len(reference)
  out=[];unmatched=[];norte=[];national_geo_count=collections.Counter()
  for r in rows:
-  c=str(r['bgri2021']);d=c[:4];p=c[:6];z=cross.get(d);region=canon(r['nutsii']);valid_code=bool(re.fullmatch(r'\d{11}',c));is_norte=z is not None and z['nuts2_2024']=='PT11';exact=c in reference
+  c=str(r['bgri2021']);d=c[:4];p=c[:6];z=cross.get(d);region=canon(r['nutsii']);valid_code=bool(re.fullmatch(r'\d{4}[0-9A-Z]{2}\d{5}',c));is_norte=z is not None and z['nuts2_2024']=='PT11';exact=c in reference
   if not valid_code or z is None or (is_norte and not exact) or (region=='norte')!=is_norte:
    unmatched.append({'objectid':r['objectid'],'code':c,'source_nutsii':r['nutsii'],'dico':d,'municipality_match':bool(z),'bgri_mainland_match':exact,'nuts2024_norte':is_norte});continue
   out.append({**r,'dico':d,'dicofre_2021':p,'bgri2021_exact_mainland_match':exact,**z,'period':2023,'territorial_reference':'BGRI 2021; NUTS 2024'});national_geo_count[z['nuts2_2024']]+=1
