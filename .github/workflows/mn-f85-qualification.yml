@@ -1,0 +1,31 @@
+name: MN F85 qualification from existing preserved aggregate tables
+on:
+  push:
+    branches: [mn-preintake-digital-20261221]
+    paths: ['.github/workflows/mn-f85-qualification.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-preintake-digital-20261221'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt defusedxml==0.7.1 openpyxl==3.1.5 shapely==2.1.2
+      - name: Extract exact data cells and flags from previously preserved ZIP
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: |
+          set -o pipefail
+          python -m mn_public_acquisition.f85_qualification | tee "$RUNNER_TEMP/f85-qa.log"
+          tag=$(grep -oE 'tag=mn-preintake-digital-resistance-f85-qualification-20261223-[0-9a-f]{20}' "$RUNNER_TEMP/f85-qa.log" | tail -1 | cut -d= -f2)
+          test -n "$tag"
+          python -m mn_public_acquisition.f85_exact_readback "$tag"
