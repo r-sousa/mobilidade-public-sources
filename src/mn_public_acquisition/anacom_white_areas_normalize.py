@@ -60,12 +60,15 @@ def run(w):
  del b;withzip.close()
  con=sqlite3.connect(path);tabs=con.execute("select table_name from gpkg_contents where data_type='features'").fetchall();info['bgri_tables']=[x[0] for x in tabs];reference=None
  for (t,) in tabs:
-  fs=[r[1] for r in con.execute('pragma table_info("'+t.replace('"','""')+'")')];cand=[f for f in fs if canon(f) in ('bgri2021','bgri21','bgri','geocodigo','geocode')];info.setdefault('bgri_fields',{})[t]=fs
-  for col in cand:
-   qt='"'+t.replace('"','""')+'"';qc='"'+col.replace('"','""')+'"';vals=[str(r[0]) for r in con.execute('select '+qc+' from '+qt) if r[0] is not None]
-   if len(vals)>100000 and len(set(vals))==len(vals) and all(re.fullmatch(r'\d{11}',x) for x in vals):reference=set(vals);info['bgri_code_field']=col;break
+  schema=list(con.execute('pragma table_info("'+t.replace('"','""')+'")'));fs=[r[1] for r in schema];info.setdefault('bgri_fields',{})[t]=fs;qt='"'+t.replace('"','""')+'"';print('BGRI_SCHEMA '+json.dumps({'table':t,'fields':[(r[1],r[2]) for r in schema]},ensure_ascii=False),flush=True)
+  for _,col,typ,*_ in schema:
+   if any(x in str(typ).upper() for x in ('BLOB','GEOMETRY','POLYGON','POINT')):continue
+   qc='"'+col.replace('"','""')+'"';v=[str(r[0]) for r in con.execute('select '+qc+' from '+qt+' where '+qc+' is not null limit 32')]
+   if not v or not all(re.fullmatch(r'\d{9,11}',a) for a in v):continue
+   vals=[str(r[0]).zfill(11) for r in con.execute('select '+qc+' from '+qt) if r[0] is not None];vv=set(vals);matches=len(vv&set(codes));print('BGRI_CODE_CAND '+json.dumps({'column':col,'rows':len(vals),'unique':len(vv),'matches':matches}),flush=True)
+   if len(vals)>80000 and len(vv)==len(vals) and all(re.fullmatch(r'\d{11}',a) for a in vals) and matches>25000:reference=vv;info['bgri_code_field']=col;break
   if reference:break
- con.close();path.unlink();assert reference,'exact BGRI identifier field not found';info['bgri_mainland_distinct_codes']=len(reference)
+ con.close();path.unlink();assert reference,'exact BGRI identifier field not found; see schema and candidate diagnostics';info['bgri_mainland_distinct_codes']=len(reference)
  out=[];unmatched=[];norte=[];national_geo_count=collections.Counter()
  for r in rows:
   c=str(r['bgri2021']);d=c[:4];p=c[:6];z=cross.get(d);region=canon(r['nutsii']);valid_code=bool(re.fullmatch(r'\d{11}',c));is_norte=z is not None and z['nuts2_2024']=='PT11';exact=c in reference
