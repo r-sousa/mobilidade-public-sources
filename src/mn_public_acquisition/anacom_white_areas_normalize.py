@@ -65,8 +65,8 @@ def run(w):
    if any(x in str(typ).upper() for x in ('BLOB','GEOMETRY','POLYGON','POINT')):continue
    qc='"'+col.replace('"','""')+'"';v=[str(r[0]) for r in con.execute('select '+qc+' from '+qt+' where '+qc+' is not null limit 32')]
    if not v or not all(re.fullmatch(r'\d{9,11}',a) for a in v):continue
-   vals=[str(r[0]).zfill(11) for r in con.execute('select '+qc+' from '+qt) if r[0] is not None];vv=set(vals);matches=len(vv&set(codes));print('BGRI_CODE_CAND '+json.dumps({'column':col,'rows':len(vals),'unique':len(vv),'matches':matches}),flush=True)
-   if len(vals)>80000 and len(vv)==len(vals) and all(re.fullmatch(r'\d{11}',a) for a in vals) and matches>25000:reference=vv;info['bgri_code_field']=col;break
+   vals=[str(r[0]) for r in con.execute('select '+qc+' from '+qt) if r[0] is not None];vv=set(vals);matches=len(vv&set(codes));print('BGRI_CODE_CAND '+json.dumps({'column':col,'rows':len(vals),'unique':len(vv),'matches':matches}),flush=True)
+   if len(vals)>80000 and len(vv)==len(vals) and canon(col)=='bgri2021' and matches>25000:reference=vv;info['bgri_code_field']=col;break
   if reference:break
  con.close();path.unlink();assert reference,'exact BGRI identifier field not found; see schema and candidate diagnostics';info['bgri_mainland_distinct_codes']=len(reference)
  out=[];unmatched=[];norte=[];national_geo_count=collections.Counter()
