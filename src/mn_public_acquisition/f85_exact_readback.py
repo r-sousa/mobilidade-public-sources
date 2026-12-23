@@ -1,7 +1,10 @@
 """Exact F85 release readback; no producer reacquisition."""
-import base64, hashlib, json, os, requests
+import base64, hashlib, json, os, requests, re, sys
 from mn_public_acquisition.digital_icnf_historical import req, API, REPO
 TAG="mn-preintake-digital-resistance-f85-communication-residual-20261223-c43b71beac9ca22a81e5"
+if len(sys.argv)>1:
+    assert re.fullmatch(r"mn-preintake-digital-resistance-f85-publication-documentation-20261223-[0-9a-f]{20}",sys.argv[1])
+    TAG=sys.argv[1]
 BRANCH="mn-preintake-digital-20261221"
 token=os.environ["MN_PRIVATE_SINK_TOKEN"]
 assert req("GET",f"{API}/repos/{REPO}",token).json().get("private") is True
