@@ -1,0 +1,34 @@
+name: MN ANACOM white areas native acquisition
+on:
+  push:
+    branches: [mn-preintake-digital-20261221]
+    paths: ['.github/workflows/mn-anacom-white-areas.yml']
+permissions:
+  contents: read
+concurrency:
+  group: mn-anacom-white-areas
+  cancel-in-progress: false
+jobs:
+  acquire:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-preintake-digital-20261221'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt defusedxml==0.7.1 beautifulsoup4
+      - name: Acquire public aggregate geometries and preserve in private release
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python -m mn_public_acquisition.anacom_white_areas
+      - name: Copy verified receipt to private control branch
+        if: success()
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+        run: python -c 'from mn_public_acquisition.digital_preintake_batch import copy_private_manifests; copy_private_manifests()'
