@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install --disable-pip-version-check -r requirements.txt defusedxml==0.7.1 beautifulsoup4
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt defusedxml==0.7.1 beautifulsoup4 shapely==2.1.2
       - name: Acquire public aggregate geometries and preserve in private release
         env:
           PYTHONPATH: ${{ github.workspace }}/src
