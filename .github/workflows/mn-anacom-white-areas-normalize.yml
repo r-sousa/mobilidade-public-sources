@@ -32,3 +32,5 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/src
           MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
         run: python -c 'from mn_public_acquisition.digital_preintake_batch import copy_private_manifests; copy_private_manifests()'
+
+# Retry with schema-driven exact code discovery, no inferred spatial membership.
