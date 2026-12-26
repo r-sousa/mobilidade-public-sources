@@ -1,0 +1,29 @@
+name: MN-SIG TdR339 section age and consumer refresh
+on:
+  push:
+    branches: [mn-sig-cidadao-reconciled-20261226]
+    paths:
+      - 'tools/mn_sig_cidadao_tdr339_section.py'
+      - '.github/workflows/mn-sig-cidadao-tdr339-section.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mn-sig-cidadao-tdr339-section
+  cancel-in-progress: false
+jobs:
+  route-and-register:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'numpy<2.3' pandas scipy pyproj shapely
+      - run: python -m py_compile tools/mn_sig_cidadao_tdr339_section.py
+      - run: python -u tools/mn_sig_cidadao_tdr339_section.py
