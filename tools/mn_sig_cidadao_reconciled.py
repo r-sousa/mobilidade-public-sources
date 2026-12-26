@@ -12,13 +12,13 @@ from shapely.strtree import STRtree
 import mn_sig_bgri_scenarios as b
 from mn_sig_edu23 import route_one
 from mn_f68_cos2025_refresh import call,gh,sha,js,contents,DATE,REPO,BRANCH,TOKEN,RUN,CODE
-ROOT='statistics/derived/service-accessibility/20261226/cidadao-v1.1.0'
+ROOT='statistics/derived/service-accessibility/20261226/cidadao-v1.1.1'
 PIN='74167347983c48c300cc3dacdc6913e9e0ef3099'
 F239_PIN='cd23bb0928d32c0be644024036a4901a0b1c8244'
 SOURCE='statistics/source-sets/F239/20261125/arte_facility_qa.csv.gz'
 F239_SHA='513048aea5c56d037966c137499e40bbe74964a624d362bff34a5e373f1f668c'
 CAOP_SHA='892c5d7ea10d5d488c21223f74e6b98377d52ae4c6255baca21673e6b0064d38'
-TAG='mn-sig-cidadao-v11-'+RUN
+TAG='mn-sig-cidadao-v111-'+RUN
 P=pathlib.Path(os.environ['RUNNER_TEMP'])/'mn-sig-cidadao';P.mkdir(exist_ok=True)
 OUT=P/'products';OUT.mkdir(exist_ok=True)
 SERVICES=['CIDADAO_ALL','LOJA_CIDADAO','ESPACO_CIDADAO','CIDADAO_NORTE_ONLY']
@@ -121,6 +121,7 @@ def fetch_evidence():
         head=call('GET','/git/ref/heads/'+EVIDENCE_BRANCH)['object']['sha']
         try:
             b.raw(EVIDENCE_ROOT+'/evidence/legacy_2023_receipt.json',head)
+            b.raw(EVIDENCE_ROOT+'/evidence/carreira_and_colocation_receipt.json',head)
             break
         except urllib.error.HTTPError as ex:
             if ex.code!=404:raise
@@ -133,6 +134,9 @@ def fetch_evidence():
             raise
     manual=read('manual_evidence.json');supp=read('supplement.json')
     assert manual and supp
+    assert any(e['facility_key']=='ARTE-ESPACO-0202' and e['method']=='OFFICIAL_PARISH_SERVICE_PAGE_MAP_POINT' for e in supp)
+    assert any(e['facility_key']=='ARTE-ESPACO-0133' and e['method']=='OFFICIAL_SERVICE_COLOCATED_ADDRESS_SECONDARY_POINT' for e in supp)
+    assert any(e['facility_key']=='ARTE-LOJA-0038' and e['lon']==-8.28311 for e in supp)
     scan=read('evidence/municipality_scan.json',[]);pages=read('evidence/exception_pages.json',[])
     return head,manual,supp,scan,pages,read('evidence/portal_deep_probe.json',[]),read('evidence/legacy_2023_receipt.json')
 def reconcile(f,d):
@@ -173,7 +177,7 @@ def reconcile(f,d):
             r['name']=e['name']
             f=pd.concat([f,pd.DataFrame([r])],ignore_index=True)
         apply(e)
-    # The source-reported original planned Lousada point is retained, not an address geocoder.
+    # The current gov.pt directions point replaces the original planned point.
     # A new integrated Espaço is known; previous separately-listed municipal point is not
     # asserted closed. This is potential-accessibility modelling, not live service availability.
     q,metrics=screen(f,d)
@@ -199,7 +203,7 @@ def reconcile(f,d):
     save(pd.DataFrame(rows),'facility_inventory_comparison_municipal.csv')
     accepted=exc[exc.included_reconciled]
     unresolved=exc[~exc.included_reconciled]
-    metrics.update(base_metrics=baseqa,source_revision=REVISION,official_evidence_ref=head,official_evidence_path=EVIDENCE_ROOT,source_identity_preserved=True,source_retrieval_scope='86 municipal entity endpoints probed; client-rendered listings exposed no facility links; no absence inferred. Primary inventory and current official individual pages, DGAL exact co-location, and ARTE opening notices reconciled.',municipal_entity_endpoints_checked=len(scan),municipal_entity_endpoints_verified=sum(bool(x.get('matched_url')) for x in scan),municipal_entity_facility_links=sum(len(x.get('official_facility_links',[])) for x in scan),exception_pages_verified=sum(x.get('status')==200 for x in pages),official_legacy_directory=legacy,legacy_used_as_current=False,admitted_keys=sorted(newids-baseids),removed_keys=sorted(baseids-newids),reviewed_admitted_keys=accepted.facility_key.tolist(),reviewed_not_admitted_keys=unresolved.facility_key.tolist(),closure_explicit_keys=exc[exc.published_status.astype(str).str.contains('tempo indeterminado')].facility_key.tolist(),lousada_position_qualification='F239 source-published planned Loja coordinate retained following same project official opening and municipal plan boundary; precise doorway not independently verified',old_lousada_espaco_status='Separate old directory record retained; not verified open after new Loja inauguration; counts not an independently verified unique establishment census',remaining_exceptions_not_imputed=True)
+    metrics.update(base_metrics=baseqa,source_revision=REVISION,official_evidence_ref=head,official_evidence_path=EVIDENCE_ROOT,source_identity_preserved=True,source_retrieval_scope='86 municipal entity endpoints probed; client-rendered listings exposed no facility links; no absence inferred. Primary inventory and current official individual pages, DGAL co-location, ARTE openings, parish service map and same-address secondary building coordinate reconciled. Historical 2023 directory checked for distinct facilities; candidate dispositions and geometry receipts in evidence branch.',municipal_entity_endpoints_checked=len(scan),municipal_entity_endpoints_verified=sum(bool(x.get('matched_url')) for x in scan),municipal_entity_facility_links=sum(len(x.get('official_facility_links',[])) for x in scan),exception_pages_verified=sum(x.get('status')==200 for x in pages),official_legacy_directory=legacy,legacy_used_as_current=False,admitted_keys=sorted(newids-baseids),removed_keys=sorted(baseids-newids),reviewed_admitted_keys=accepted.facility_key.tolist(),reviewed_not_admitted_keys=unresolved.facility_key.tolist(),closure_explicit_keys=exc[exc.published_status.astype(str).str.contains('tempo indeterminado')].facility_key.tolist(),lousada_position_qualification='Official gov.pt published directions on 21 December 2026 supersede planned F239 coordinates',old_lousada_espaco_status='Separate old directory record retained; not verified open after new Loja inauguration; counts not an independently verified unique establishment census',remaining_exceptions_not_imputed=True)
     write('facility_reconciliation_receipt.json',metrics)
     log('RECONCILIATION '+json.dumps({k:metrics[k] for k in ['source_revision','admitted_keys','removed_keys','reviewed_not_admitted_keys','graph_bbox_norte_rows','municipal_entity_endpoints_verified']},ensure_ascii=False))
     return q,metrics
@@ -309,7 +313,7 @@ def main():
    v=res[sc,s];assert np.array_equal(q.time_class,v['time_class']) and np.allclose(q.seconds,v['seconds'],atol=1e-7,rtol=0,equal_nan=True)
  qa={'status':'PASS_WITH_EXPLICIT_SOURCE_AND_MODEL_RESERVATIONS','control_EMERGENCY_A_reproduction':control_result,'routes':metrics,'source_F239_sha256':F239_SHA,'source_F66_sha256':CAOP_SHA,'source_F18_weights_sha256':b.WEIGHT_SHA,'source_eligibility':sourceqa,'inherited_BGRI_native_QA_pin':PIN,'origin_cells':69338,'summary_rows':len(a),'class_rows':len(l),'tail_rows':len(tail),'transition_rows':len(trans),'reconciliation':'PASS','serialized_row_check':'PASS','no_data_separate':True,'public_delivery_authorized':False}
  write('qa.json',qa)
- (OUT/'README.md').write_text('# MN-SIG-BGRI-N1-CIDADAO v1.1.0\n\nPrivate analytical product, ARTE F239 25/11/2026 plus official reconciliation through 26/12/2026; source edition preserved, incomplete current-directory coverage, exact geographic QA, precise F66 CAOP validation. Combined nearest Loja/Espaço in the same graph envelope as urgency; Loja and Espaço separately and combined Norte-only sensitivity. Same INE BGRI 2021/F67, F18 A/B/C, destination connector <=500m, origin <=1000m (all-snap sensitivity), connector 20km/h. Seven time classes and NO_DATA, 30 min principal reference, 60 min deep tail, P50/P90 and population-weighted worst decile. All age groups including 0–14 and 65+. No OSM destination POI, original edition and supplementary operational evidence explicitly distinguished, no coordinate imputation. This is potential car accessibility, not assurance of actual hours, service availability, appointment or equivalent service menus across Loja and Espaço. No public delivery.\n')
+ (OUT/'README.md').write_text('# MN-SIG-BGRI-N1-CIDADAO v1.1.1\n\nPrivate analytical product, ARTE F239 25/11/2026 plus official reconciliation through 26/12/2026; source edition preserved, incomplete current-directory coverage, exact geographic QA, precise F66 CAOP validation. Combined nearest Loja/Espaço in the same graph envelope as urgency; Loja and Espaço separately and combined Norte-only sensitivity. Same INE BGRI 2021/F67, F18 A/B/C, destination connector <=500m, origin <=1000m (all-snap sensitivity), connector 20km/h. Seven time classes and NO_DATA, 30 min principal reference, 60 min deep tail, P50/P90 and population-weighted worst decile. All age groups including 0–14 and 65+. No OSM-derived facility inventory; one qualified exact co-location geometry from an OSM post-office node and verified same address; original edition and supplementary operational evidence explicitly distinguished, no coordinate imputation. This is potential car accessibility, not assurance of actual hours, service availability, appointment or equivalent service menus across Loja and Espaço. No public delivery.\n')
  primary=a[(a.level=='NUTS2')&(a.scope==SCOPES[0])&(a.age_group=='TOTAL')].copy()
  primary['pop_LE30']=primary[['pop_LE5','pop_GT5_LE10','pop_GT10_LE15','pop_GT15_LE30']].sum(axis=1)
  primary['pct_LE30']=100*primary.pop_LE30/primary.population
@@ -321,6 +325,8 @@ def publish(qa):
     previous='statistics/derived/service-accessibility/20261220/cidadao-v1.0.0'
     head=call('GET','/git/ref/heads/'+BRANCH)['object']['sha']
     old=json.loads(b.raw(previous+'/manifest.json',head))
+    previous_current='statistics/derived/service-accessibility/20261226/cidadao-v1.1.0'
+    old_current=json.loads(b.raw(previous_current+'/manifest.json',head));assert old_current['version']=='1.1.0'
     assert old['version']=='1.0.0'
     def add_counts(x):
         x=x.copy()
@@ -339,7 +345,7 @@ def publish(qa):
         comp['p50_delta_minutes']=comp.p50_minutes_after-comp.p50_minutes_before
         frames.append(comp)
     comparison=pd.concat(frames,ignore_index=True)
-    save(comparison,'accessibility_comparison_v1_v1_1.csv')
+    save(comparison,'accessibility_comparison_v1_v1_1_1.csv')
     core=pd.read_csv(OUT/'territorial_summary_primary.csv.gz',dtype={'geography_code':str})
     cum=pd.read_csv(OUT/'territorial_cumulative.csv.gz',dtype={'geography_code':str})
     core.insert(0,'population_geometry','subsection');core['nuts_vintage']=2024
@@ -361,13 +367,13 @@ def publish(qa):
             for f in sorted(members):a.write(f,f.relative_to(OUT))
         with zipfile.ZipFile(z) as a:assert a.testzip() is None
         zfiles.append(z)
-    gh('release','create',TAG,'--repo',REPO,'--target',BRANCH,'--prerelease','--title','MN-SIG-CIDADAO v1.1.0 — F239 geographic reconciliation','--notes','Private internal estimates, original official F239 edition preserved, verified geographic/operational reconciliation. No public redistribution.')
+    gh('release','create',TAG,'--repo',REPO,'--target',BRANCH,'--prerelease','--title','MN-SIG-CIDADAO v1.1.1 — F239 geographic reconciliation','--notes','Private internal estimates, original official F239 edition preserved, verified geographic/operational reconciliation. No public redistribution.')
     rel=call('GET','/releases/tags/'+TAG);vr=P/'readback';vr.mkdir(exist_ok=True);records=[]
     for f in zfiles:
         gh('release','upload',TAG,str(f),'--repo',REPO)
         gh('release','download',TAG,'--repo',REPO,'--pattern',f.name,'--dir',str(vr));assert sha(vr/f.name)==sha(f)
         records.append(dict(name=f.name,bytes=f.stat().st_size,sha256=sha(f),readback='PASS'))
-    m={'product_id':'MN-SIG-BGRI-N1-CIDADAO','version':'1.1.0','title':'Mobilidade Norte — acessibilidade rodoviária a Lojas e Espaços Cidadão, BGRI 2021, cenários A/B/C','previous_version':{'version':'1.0.0','manifest_path':previous+'/manifest.json','release_url':old['release_url']},'parent_product':'MN-SIG-BGRI-N1 v2.0.0','parent_pin':PIN,'source_set_ids':['F239','F67','F18','F68','F66','F207'],'source_reference':SOURCE,'source_sha256':F239_SHA,'facility_edition':'2026-11-25','facility_reconciliation_date':REVISION,'reconciled_source_reference':EVIDENCE_ROOT+'/reconciled/facility_reconciled_all.csv.gz','reconciled_source_sha256':qa['reconciled_input_hash'],'principal_service':'CIDADAO_ALL','principal_threshold_minutes':30,'release_tag':TAG,'release_url':rel['html_url'],'release_assets':records,'file_manifest':[dict(path=str(f.relative_to(OUT)),bytes=f.stat().st_size,sha256=sha(f)) for f in sorted(files)],'qa':qa,'authority':'PRIVATE_ANALYTICAL_LAYER','evidence_class':'estimated','site_access':'private','public_delivery_authorized':False,'code_commit':CODE,'completed_at':DATE(),'canonical_observation_delta':0,'canonical_source_set_delta':0}
+    m={'product_id':'MN-SIG-BGRI-N1-CIDADAO','version':'1.1.1','title':'Mobilidade Norte — acessibilidade rodoviária a Lojas e Espaços Cidadão, BGRI 2021, cenários A/B/C','previous_version':{'version':'1.1.0','manifest_path':previous_current+'/manifest.json','release_url':old_current['release_url']},'comparison_baseline':{'version':'1.0.0','manifest_path':previous+'/manifest.json'},'parent_product':'MN-SIG-BGRI-N1 v2.0.0','parent_pin':PIN,'source_set_ids':['F239','F67','F18','F68','F66','F207'],'source_reference':SOURCE,'source_sha256':F239_SHA,'facility_edition':'2026-11-25','facility_reconciliation_date':REVISION,'reconciled_source_reference':EVIDENCE_ROOT+'/reconciled-v1.1.1/facility_reconciled_all.csv.gz','reconciled_source_sha256':qa['reconciled_input_hash'],'principal_service':'CIDADAO_ALL','principal_threshold_minutes':30,'release_tag':TAG,'release_url':rel['html_url'],'release_assets':records,'file_manifest':[dict(path=str(f.relative_to(OUT)),bytes=f.stat().st_size,sha256=sha(f)) for f in sorted(files)],'qa':qa,'authority':'PRIVATE_ANALYTICAL_LAYER','evidence_class':'estimated','site_access':'private','public_delivery_authorized':False,'code_commit':CODE,'completed_at':DATE(),'canonical_observation_delta':0,'canonical_source_set_delta':0}
     mf=write('manifest.json',m);gh('release','upload',TAG,str(mf),'--repo',REPO);gh('release','download',TAG,'--repo',REPO,'--pattern',mf.name,'--dir',str(vr));assert sha(vr/mf.name)==sha(mf)
     # Register only after full routing QA, hash readback and original denominator reconciliation.
     for attempt in range(5):
@@ -376,8 +382,8 @@ def publish(qa):
         delivery=json.loads(b.raw('statistics/analytical-delivery/index.json',h));internal=json.loads(b.raw('statistics/internal-assessment/index.json',h))
         src=json.loads(b.raw('statistics/source-sets/F239/manifest.json',h))
         prior=next(x for x in idx['products'] if x['product_id']==m['product_id'])
-        assert prior['version']=='1.0.0'
-        new=prior|{'version':'1.1.0','manifest_path':ROOT+'/manifest.json','release_tag':TAG,'release_url':m['release_url'],'qa_state':qa['status'],'previous_version':m['previous_version']}
+        assert prior['version']=='1.1.0'
+        new=prior|{'version':'1.1.1','manifest_path':ROOT+'/manifest.json','release_tag':TAG,'release_url':m['release_url'],'qa_state':qa['status'],'previous_version':m['previous_version']}
         idx['products']=[new if x['product_id']==m['product_id'] else x for x in idx['products']]
         cat['mn_sig_cidadao']=new|{'canonical_observation_delta':0,'canonical_source_set_delta':0,'summary_rows':qa['summary_rows']}
         def ga(path,p,qual,rows=None):
@@ -385,16 +391,17 @@ def publish(qa):
             if rows is not None:v['rows']=rows
             return v
         qual='Official base edition plus targeted current official reconciliation; modelled accessibility, incomplete live-directory census; preserve residual geometry and relocation uncertainty; no publication.'
-        previews=['norte_summary_primary.csv','nuts3_summary_primary.csv','accessibility_comparison_v1_v1_1.csv','facility_inventory_comparison_municipal.csv','cidadao-subsection-summary.csv.gz','cidadao-subsection-15-30-60.csv.gz','cidadao-cidadao_all-A-30min-nuts3.csv','cidadao-loja_cidadao-A-30min-nuts3.csv','cidadao-espaco_cidadao-A-30min-nuts3.csv','cidadao-A-resident-weighted-p10-p50-p90.csv']
+        previews=['norte_summary_primary.csv','nuts3_summary_primary.csv','accessibility_comparison_v1_v1_1_1.csv','facility_inventory_comparison_municipal.csv','cidadao-subsection-summary.csv.gz','cidadao-subsection-15-30-60.csv.gz','cidadao-cidadao_all-A-30min-nuts3.csv','cidadao-loja_cidadao-A-30min-nuts3.csv','cidadao-espaco_cidadao-A-30min-nuts3.csv','cidadao-A-resident-weighted-p10-p50-p90.csv']
         assets=[ga(ROOT+'/'+n,OUT/n,qual,len(pd.read_csv(OUT/n))) for n in previews]
         for z in records:assets.append(dict(kind='release',label=z['name'],tag=TAG,url=m['release_url'].replace('/tag/','/download/')+'/'+z['name'],bytes=z['bytes'],sha256=z['sha256'],format=None,gzip=False,preview=False,role='private_verified_analytical_archive',asset_id=None))
         assets.append(dict(kind='release_collection',label='Release privada · '+TAG,url=m['release_url'],preview=False))
         de=delivery['derived'][m['product_id']]
-        de.update(version='1.1.0',manifest_path=ROOT+'/manifest.json',qualification=qual,assets=assets,previous_version=m['previous_version'])
+        de.update(version='1.1.1',manifest_path=ROOT+'/manifest.json',qualification=qual,assets=assets,previous_version=m['previous_version'])
         ir=internal['derived_records'][m['product_id']];ir.update(manifest_path=ROOT+'/manifest.json',asset_links=len(assets),qualification=qual)
         # Source identity unchanged; append a derived reconciliation overlay rather than replacing native bytes.
-        sp=EVIDENCE_ROOT+'/reconciled/'
+        sp=EVIDENCE_ROOT+'/reconciled-v1.1.1/'
         sf=['facility_reconciled_all.csv.gz','norte_facilities_reconciled.csv','facility_reconciliation_log.csv','facility_inventory_comparison_municipal.csv','facility_reconciliation_receipt.json']
+        src['geographic_reconciliation_20261226_v1_1_0']=src['geographic_reconciliation_20261226']
         src['geographic_reconciliation_20261226']={'status':'AVAILABLE_INTERNAL_QUALIFIED_WITH_EXPLICIT_RESIDUALS','source_edition':'2026-11-25','revision_date':REVISION,'evidence_ref':qa['source_eligibility']['official_evidence_ref'],'evidence_branch':EVIDENCE_BRANCH,'derived_assets':[dict(path=sp+n,bytes=(OUT/n).stat().st_size,sha256=sha(OUT/n)) for n in sf],'product_manifest':ROOT+'/manifest.json','scope':qual,'native_edition_unchanged':True}
         src['project_reuse']['geographic_reconciliation_path']=sp+'norte_facilities_reconciled.csv'
         dd=delivery['sources']['F239'];dd['assets'] += [ga(sp+n,OUT/n,qual) for n in sf];dd['qualification']='Original F239 inventory retained; reconciled territorial inventory and exact facility change ledger available.'
@@ -402,13 +409,13 @@ def publish(qa):
         # Refresh the downstream subsection consumer while retaining the previous section-level age product
         # explicitly labelled as old network. Attendance figures are unchanged.
         cid='MN-DIG-CONSUMER-CITIZEN';child=delivery['derived'][cid]; child_old=child['manifest_path']
-        cm=json.loads(b.raw(child_old,h));croot='statistics/derived/digital-territorial-consumers/20261226/citizen-v1.1.0'
+        cm=json.loads(b.raw(child_old,h));croot='statistics/derived/digital-territorial-consumers/20261226/citizen-v1.1.1'
         updates={n:ga(ROOT+'/'+n,OUT/n,qual,len(pd.read_csv(OUT/n))) for n in previews if n.startswith('cidadao-')}
         child['assets']=[updates.get(x['label'],x|{'qualification':(x.get('qualification') or '')+' | Previous 25 November facility network; not recalculated at statistical-section level.'} if x['label'].startswith('cidadao-section-') else x) for x in child['assets']]
-        child.update(version='1.1.0',manifest_path=croot+'/manifest.json',qualification=qual+' Subsection results updated; section age results remain explicitly historical pending separate re-route.',previous_version={'version':'1.0.0','manifest_path':child_old})
-        cm.update(version='1.1.0',manifest_path=croot+'/manifest.json',previous_version={'version':'1.0.0','manifest_path':child_old},subsection_accessibility_manifest=ROOT+'/manifest.json',section_accessibility_version='2026-11-25 facility network, historical retained',current_assets=child['assets'],qualification=child['qualification'])
+        child.update(version='1.1.1',manifest_path=croot+'/manifest.json',qualification=qual+' Subsection results updated; section age results remain explicitly historical pending separate re-route.',previous_version={'version':'1.1.0','manifest_path':child_old})
+        cm.update(version='1.1.1',manifest_path=croot+'/manifest.json',previous_version={'version':'1.1.0','manifest_path':child_old},subsection_accessibility_manifest=ROOT+'/manifest.json',section_accessibility_version='2026-11-25 facility network, historical retained',current_assets=child['assets'],qualification=child['qualification'])
         for e in idx['products']:
-            if e['product_id']==cid:e.update(version='1.1.0',manifest_path=croot+'/manifest.json',previous_version=child['previous_version'])
+            if e['product_id']==cid:e.update(version='1.1.1',manifest_path=croot+'/manifest.json',previous_version=child['previous_version'])
         internal['derived_records'][cid].update(manifest_path=croot+'/manifest.json',qualification=child['qualification'])
         delivery['as_of']=REVISION;delivery['arte_geographic_reconciliation']={'manifest_path':ROOT+'/manifest.json','source_reconciliation':sp+'facility_reconciliation_receipt.json','canonical_observation_delta':0,'publication_delta':0}
         f={'statistics/derived/index.json':js(idx),'statistics/catalogue-current.json':js(cat),'statistics/analytical-delivery/index.json':js(delivery),'statistics/internal-assessment/index.json':js(internal),'statistics/source-sets/F239/manifest.json':js(src),croot+'/manifest.json':js(cm)}
@@ -418,7 +425,7 @@ def publish(qa):
         for p,bb in f.items():
             oid=call('POST','/git/blobs',{'content':base64.b64encode(bb).decode(),'encoding':'base64'})['sha'];assert oid==hashlib.sha1(b'blob '+str(len(bb)).encode()+b'\0'+bb).hexdigest();elems.append(dict(path=p,mode='100644',type='blob',sha=oid))
         tree=call('POST','/git/trees',{'base_tree':call('GET','/git/commits/'+h)['tree']['sha'],'tree':elems})['sha']
-        comm=call('POST','/git/commits',{'message':'MN: register F239 reconciled facility inventory and rerouted BGRI accessibility v1.1.0','tree':tree,'parents':[h]})['sha']
+        comm=call('POST','/git/commits',{'message':'MN: register F239 reconciled facility inventory and rerouted BGRI accessibility v1.1.1','tree':tree,'parents':[h]})['sha']
         try:call('PATCH','/git/refs/heads/'+BRANCH,{'sha':comm,'force':False})
         except urllib.error.HTTPError as ex:
             if ex.code not in (409,422):raise
