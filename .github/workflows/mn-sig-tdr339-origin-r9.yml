@@ -1,0 +1,27 @@
+name: MN-SIG R9 issue 57 exact TdR339 reference
+on:
+  push:
+    branches: [mn-sig-origin-road-audit-20261228]
+    paths:
+      - 'tools/mn_sig_tdr339_origin_r9.py'
+      - '.github/workflows/mn-sig-tdr339-origin-r9.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  frozen-reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+      OMP_NUM_THREADS: 2
+      OPENBLAS_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install routing dependencies
+        run: python -m pip install 'numpy<2.3' pandas scipy 'shapely>=2.1' pyproj geopandas pyogrio rasterio osmium
+      - name: Reproduce frozen reference and recalculate R8 origins, then independently verify archived data
+        run: python -u tools/mn_sig_tdr339_origin_r9.py
