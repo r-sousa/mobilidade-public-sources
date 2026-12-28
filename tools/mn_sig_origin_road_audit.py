@@ -131,11 +131,11 @@ def cosc_code(q):
             try:rows.append((int(float(a['value'])),a['label']))
             except ValueError:pass
     rows=list(dict.fromkeys(rows))
-    codes={c for c,l in rows if 'edific' in normal(l) and not re.search(r'nao|sem |impermeab|descontinu',normal(l))}
-    # Official legend must identify precisely the modeled building class, not paved surfaces.
-    assert len(codes)==1,(rows,codes)
-    return next(iter(codes)),rows
-def building_pilot(d,g,patches,base_xy,q,pilot):
+    codes={c for c,l in rows if re.fullmatch(r'(?:100\s*-\s*)?artificializado',normal(l).strip())}
+    # Class 100 is artificialised land, NOT building footprint or dwellings. Verify exact source legend.
+    assert codes=={100},(rows,codes)
+    return 100,rows
+def artificialised_pilot(d,g,patches,base_xy,q,pilot):
     xy=base_xy.copy();counts=np.full(len(d),-1,dtype=np.int32);status=np.full(len(d),'NOT_TESTED',object)
     code,legend=cosc_code(q);tif=unpack_member(q,'.tif')
     with rasterio.open(tif) as src:
@@ -149,14 +149,14 @@ def building_pilot(d,g,patches,base_xy,q,pilot):
             window=Window(c0,r0,c1-c0,r1-r0);arr=src.read(1,window=window)
             mask=geometry_mask([p],out_shape=arr.shape,transform=src.window_transform(window),invert=True)
             rr,cc=np.where(mask&(arr==code));counts[i]=len(rr)
-            if not len(rr):status[i]='NO_BUILDING_CELL_IN_RESIDENTIAL_PATCH';continue
+            if not len(rr):status[i]='NO_ARTIFICIALISED_CELL_IN_RESIDENTIAL_PATCH';continue
             x,y=rasterio.transform.xy(src.window_transform(window),rr,cc,offset='center')
             x=np.asarray(x);y=np.asarray(y)
-            # Equal 10m pixel weights approximate building plan area, not dwellings or floors.
+            # Equal 10m pixel weights approximate artificialised surface within residential land, not buildings, dwellings or floors.
             mx,my=x.mean(),y.mean();j=np.argmin((x-mx)**2+(y-my)**2)
-            xy[i]=[x[j],y[j]];status[i]='COS_RESIDENTIAL_X_COSC_BUILDING_PROXY'
-            assert shapely.covers(p,shapely.Point(*xy[i]))
-    return xy,counts,status,{'building_class':code,'verified_style_legend':legend,'pilot_count':len(pilot),'resolved_count':int(np.count_nonzero(counts>0))}
+            xy[i]=[x[j],y[j]];status[i]='COS_RESIDENTIAL_X_COSC_ARTIFICIALISED_PROXY'
+            assert shapely.distance(p,shapely.Point(*xy[i]))<=1e-6
+    return xy,counts,status,{'artificialised_class':code,'verified_style_legend':legend,'pilot_count':len(pilot),'resolved_count':int(np.count_nonzero(counts>0))}
 def graph_audit(d,orig,cosxy,bldxy,pilot):
     rr=json.loads(raw(GRAPH_RECEIPT,BASE))['requests']
     q=graphfile(next(x['graph'] for x in rr if x['stage']=='road_access_model'),'base.npz')
@@ -233,8 +233,28 @@ def summarize(d,pilot_df,missing):
                 good=mask&(vals<=lim)
                 rows.append(dict(group=label,method=col,threshold_m=lim,units=int(good.sum()),residents=int(pilot_df.loc[good,'population_2021'].sum()),group_units=int(mask.sum()),group_residents=int(pilot_df.loc[mask,'population_2021'].sum())))
     return pd.DataFrame(rows)
+def selftest_legend():
+    f=P/'legend-test.zip'
+    with zipfile.ZipFile(f,'w') as z:
+        z.writestr('style.qml','<qgis><paletteEntry value="100" label="100 - Artificializado"/><paletteEntry value="211" label="211 - Culturas"/></qgis>')
+    assert cosc_code(f)[0]==100
+    with zipfile.ZipFile(f,'w') as z:
+        z.writestr('style.qml','<qgis><paletteEntry value="100" label="100 - Edificado"/></qgis>')
+    try:cosc_code(f)
+    except AssertionError:pass
+    else:raise AssertionError('Unverified artificialised class accepted')
+    f.unlink()
+def readback_private(files):
+    # All empirical results are stored only in the private sink, never Actions artifacts.
+    v=P/'verify';v.mkdir(exist_ok=True)
+    for f in files:
+        gh('release','upload',TAG,str(f),'--repo',REPO)
+        gh('release','download',TAG,'--repo',REPO,'--pattern',f.name,'--dir',str(v))
+        assert sha(v/f.name)==sha(f)
+        (v/f.name).unlink()
 def main():
     assert TOKEN and call('GET','')['private'] is True
+    selftest_legend()
     log('Start internal audit; NO canonical or facility product updates')
     d,missing=baseline();orig=d[['easting_3763_m','northing_3763_m']].to_numpy(float)
     head=call('GET','/git/ref/heads/'+BRANCH)['object']['sha']
@@ -245,18 +265,27 @@ def main():
     bgri=unpack_member(bgri,'.gpkg')
     czip=reassemble_release(cos);cp=unpack_member(czip,'.gpkg');czip.unlink()
     g,cxy,mass,patches,cosqa=origins(d,cp,bgri)
+    # Checkpoint completed source stage to avoid losing verified partial evidence on later failure.
+    gh('release','create',TAG,'--repo',REPO,'--target',BRANCH,'--prerelease','--title','MN-SIG origin/road audit candidate','--notes','Private staged method QA; check audit_QA.json for final-state evidence. Point 6 held.')
+    stage=P/'COS_origins_checkpoint.csv.gz'
+    pd.DataFrame({'bgri2021':d.bgri2021,'population_2021':d.population_2021,'baseline_missing':missing,'COS_residential_area_m2':mass,'COS_x':cxy[:,0],'COS_y':cxy[:,1]}).to_csv(stage,index=False,compression='gzip')
+    qa=P/'COS_checkpoint_QA.json';qa.write_bytes(js({'state':'COS_STAGE_COMPLETE_FURTHER_QA_PENDING','run_id':RUN,'code_commit':CODE,'F68_manifest_pin':head,'COS_QA':cosqa,'point_6':'HOLD_UNTIL_STABILIZATION','canonical_product_delta':0}))
+    readback_private([stage,qa])
     # Every excluded subsection plus a reproducible 2,000 inhabited-control sample.
     rng=np.random.default_rng(20261228);controls=np.flatnonzero(~missing&(d.population_2021.to_numpy()>0))
     pilot=np.sort(np.r_[np.flatnonzero(missing),rng.choice(controls,2000,replace=False)])
-    q=reassemble_release(cosc,True);bxy,count,status,coscqa=building_pilot(d,g,patches,cxy,q,pilot)
+    q=reassemble_release(cosc,True);bxy,count,status,coscqa=artificialised_pilot(d,g,patches,cxy,q,pilot)
     log('COSc weighted pilot complete')
     base,cv,bv,s0,s1,s2,graphqa=graph_audit(d,orig,cxy,bxy,pilot)
     allrows=d[['bgri2021','municipality_code','municipality_name','nuts3_2024','population_2021']].copy()
     allrows['baseline_missing']=missing;allrows['COS_residential_area_m2']=mass
     allrows['origin_x']=orig[:,0];allrows['origin_y']=orig[:,1];allrows['COS_x']=cxy[:,0];allrows['COS_y']=cxy[:,1]
     allrows['baseline_vertex_m']=base;allrows['COS_vertex_m']=cv
-    p=allrows.iloc[pilot].copy();p['COSc_x']=bxy[pilot,0];p['COSc_y']=bxy[pilot,1];p['COSc_building_pixels']=count[pilot];p['COSc_status']=status[pilot]
+    p=allrows.iloc[pilot].copy();p['COSc_x']=bxy[pilot,0];p['COSc_y']=bxy[pilot,1];p['COSc_artificialised_pixels']=count[pilot];p['COSc_status']=status[pilot]
     p['COSc_vertex_m']=bv;p['baseline_segment_m']=s0;p['COS_segment_m']=s1;p['COSc_segment_m']=s2
+    stage=P/'origin_segment_checkpoint.csv.gz';p.to_csv(stage,index=False,compression='gzip')
+    qa=P/'origin_segment_checkpoint_QA.json';qa.write_bytes(js({'state':'CONNECTOR_STAGE_COMPLETE_ROAD_PROBE_PENDING','run_id':RUN,'code_commit':CODE,'COS_QA':cosqa,'COSc_QA':coscqa,'graph_QA':graphqa,'threshold_results':summarize(d,p,missing).to_dict('records'),'point_6':'HOLD_UNTIL_STABILIZATION','canonical_product_delta':0}))
+    readback_private([stage,qa]);log('Private connector checkpoint verified')
     # Probe raw dated source, and current OSM if the archived full source is unavailable.
     receipt=json.loads(raw(GRAPH_RECEIPT,BASE))['requests'];source=next(x for x in receipt if x['stage']=='source_subset')
     rawqa={};subset=graphfile(source['filtered'],'baseline-road-subset.pbf')
@@ -283,17 +312,13 @@ def main():
     m=p[p.baseline_missing].groupby(['municipality_code','municipality_name'],dropna=False).agg(units=('bgri2021','count'),residents=('population_2021','sum')).reset_index()
     m.to_csv(OUT/'affected_municipalities.csv',index=False)
     # Report fallback counts separately; never assert improved coverage equals a validated route.
-    report={'state':'CANDIDATE_AUDIT_NOT_STABILIZED','run_id':RUN,'code_commit':CODE,'pinned_baseline':BASE,'F68_manifest_pin':head,'missing_units':int(missing.sum()),'missing_residents':int(d.loc[missing,'population_2021'].sum()),'missing_inhabited_units':int((missing&(d.population_2021>0)).sum()),'COS_QA':cosqa,'COSc_QA':coscqa,'graph_QA':graphqa,'raw_road_probe':rawqa,'threshold_results':summ.to_dict('records'),'population_redistribution':False,'canonical_product_delta':0,'point_6':'HOLD_UNTIL_STABILIZATION','limitations':['COS is land use, not dwelling coordinates. COSc 10m building plan area is not dwellings or population count.','2025 settlement morphology applied to 2021 census weights; no change to census counts.','Segment snap tests connector feasibility only, not lawful connecting path, continuous edge routing, barrier avoidance or validated facility times.','Full OSM comparison may be a newer vintage; candidate excluded ways need access/topology review.','No automatic expansion of the car graph, threshold change, or facility recomputation.']}
+    report={'state':'CANDIDATE_AUDIT_NOT_STABILIZED','run_id':RUN,'code_commit':CODE,'pinned_baseline':BASE,'F68_manifest_pin':head,'missing_units':int(missing.sum()),'missing_residents':int(d.loc[missing,'population_2021'].sum()),'missing_inhabited_units':int((missing&(d.population_2021>0)).sum()),'COS_QA':cosqa,'COSc_QA':coscqa,'graph_QA':graphqa,'raw_road_probe':rawqa,'threshold_results':summ.to_dict('records'),'population_redistribution':False,'canonical_product_delta':0,'point_6':'HOLD_UNTIL_STABILIZATION','limitations':['COS is land use, not dwelling coordinates. COSc class 100 Artificializado includes artificialised surfaces, not a building footprint, dwelling, or population count.','2025 settlement morphology applied to 2021 census weights; no change to census counts.','Segment snap tests connector feasibility only, not lawful connecting path, continuous edge routing, barrier avoidance or validated facility times.','Full OSM comparison may be a newer vintage; candidate excluded ways need access/topology review.','No automatic expansion of the car graph, threshold change, or facility recomputation.']}
     (OUT/'audit_QA.json').write_bytes(js(report))
     # Preserve private evidence only; no source registry, published dataset or canonical production changes.
     zipf=P/'MN-SIG-ORIGIN-ROAD-AUDIT.zip'
     with zipfile.ZipFile(zipf,'w',zipfile.ZIP_DEFLATED) as z:
         for f in sorted(OUT.iterdir()):z.write(f,f.name)
-    gh('release','create',TAG,'--repo',REPO,'--target',BRANCH,'--prerelease','--title','MN-SIG origin/road audit candidate','--notes','Private method QA; hold all facility recalculation until explicit stabilization.')
-    gh('release','upload',TAG,str(zipf),str(OUT/'audit_QA.json'),'--repo',REPO)
-    v=P/'verify';v.mkdir()
-    for f in [zipf,OUT/'audit_QA.json']:
-        gh('release','download',TAG,'--repo',REPO,'--pattern',f.name,'--dir',str(v));assert sha(v/f.name)==sha(f)
+    readback_private([zipf,OUT/'audit_QA.json'])
     # Public workflow logs only include aggregate execution state, not exact origin/road records.
     log('Private audit bundle verified; tag '+TAG+'; point 6 held')
 if __name__=='__main__':main()
