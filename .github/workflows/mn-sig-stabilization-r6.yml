@@ -1,0 +1,30 @@
+name: MN-SIG R6 targeted stabilization evidence
+on:
+  push:
+    branches: [mn-sig-origin-road-audit-20261228]
+    paths:
+      - '.github/workflows/mn-sig-stabilization-r6.yml'
+      - 'tools/mn_sig_stabilization_r6.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  targeted-audit:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-sig-origin-road-audit-20261228'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install routing dependencies
+        run: python -m pip install 'numpy<2.3' pandas scipy 'shapely>=2.1' pyproj geopandas pyogrio rasterio osmium
+      - name: Verify evidence and diagnose remaining local network gaps
+        run: python -u tools/mn_sig_stabilization_r6.py
