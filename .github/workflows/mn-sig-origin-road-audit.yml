@@ -1,0 +1,37 @@
+name: MN-SIG origin and road QA pilot (private results)
+on:
+  push:
+    branches: [mn-sig-origin-road-audit-20261228]
+    paths:
+      - 'tools/mn_sig_origin_road_audit.py'
+      - '.github/workflows/mn-sig-origin-road-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mn-sig-origin-road-audit
+  cancel-in-progress: false
+jobs:
+  origin-road-pilot:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-sig-origin-road-audit-20261228'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install geospatial and routing dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gdal-bin
+          python -m pip install 'numpy<2.3' pandas scipy 'shapely>=2.1' pyproj geopandas pyogrio rasterio osmium
+          python -m py_compile tools/mn_sig_origin_road_audit.py
+      - name: Audit F18 and test COS- and COSc-weighted origin proxies, retain private evidence only
+        run: python -u tools/mn_sig_origin_road_audit.py
