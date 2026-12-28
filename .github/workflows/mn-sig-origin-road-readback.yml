@@ -1,0 +1,23 @@
+name: MN-SIG R2 private audit readback
+on:
+  push:
+    branches: [mn-sig-origin-road-audit-20261228]
+    paths:
+      - '.github/workflows/mn-sig-origin-road-readback.yml'
+      - 'tools/mn_sig_origin_road_readback.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  readback:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-sig-origin-road-audit-20261228'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify release and privately register audit summary only
+        run: python3 -u tools/mn_sig_origin_road_readback.py
