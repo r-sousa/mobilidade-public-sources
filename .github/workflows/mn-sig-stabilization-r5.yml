@@ -1,0 +1,37 @@
+name: MN-SIG R5 bounded stabilization gate (private QA)
+on:
+  push:
+    branches: [mn-sig-origin-road-audit-20261228]
+    paths:
+      - '.github/workflows/mn-sig-stabilization-r5.yml'
+      - 'tools/mn_sig_stabilization_r5.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mn-sig-stabilization-r5
+  cancel-in-progress: false
+jobs:
+  stabilization-gate:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-sig-origin-road-audit-20261228'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install source and routing software
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gdal-bin
+          python -m pip install 'numpy<2.3' pandas scipy 'shapely>=2.1' pyproj geopandas pyogrio rasterio osmium
+          python -m py_compile tools/mn_sig_stabilization_r5.py
+      - name: Audit native census case evidence and 33 paired control combinations privately
+        run: python -u tools/mn_sig_stabilization_r5.py
