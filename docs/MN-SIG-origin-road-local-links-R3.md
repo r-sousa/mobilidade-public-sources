@@ -1,0 +1,8 @@
+# R3 — targeted local road connector audit
+User-directed extension pilot for 35 inhabited residual BGRI subsections (118 residents), including the three newly excluded by the COS origin (12 residents). Preserve both COS-weighted and original centroid/interior origins for paired testing. No population redistribution or threshold relaxation.
+- Reuse R2 readback-verified target rows, the original exact 1 November 2026 OSM extract and baseline F18 directed graph.
+- Extend the local candidate graph around paired origins using actual OSM edges and shared node IDs only; no geometric crossing or invented road connections.
+- Retain baseline directional edges exactly. Test A: documented explicit motor access and suitable surface/grade/smoothness; B: weaker potential access or condition evidence, requiring individual review. Exclude explicit prohibitions, unresolved conditional restrictions, poor surfaces and blocked barrier nodes. Local tracks and explicitly documented candidate driveways only; driveways flagged for terminal-access review.
+- Preserve the 1 km off-network threshold; distinguish length of actual local path to a shared anchor from off-network distance. Anchor must reach baseline CSP, ISCED1 and emergency target sets on the directed F18 graph.
+- Compare baseline, A, B for COS and original origins, regressions separately. Retain private per-origin OSM path evidence and compact QA.
+- Candidate evaluation only. No global graph extension, source promotion, travel-time recalculation, visual change or canonical update. Stabilization requires individual verification, physical/access/topological QA, and subsequent all-facility speed profile checks. Point 6 remains held.

@@ -1,0 +1,35 @@
+name: MN-SIG R3 local road connectors (private candidate QA)
+on:
+  push:
+    branches: [mn-sig-origin-road-audit-20261228]
+    paths:
+      - '.github/workflows/mn-sig-local-links-r3.yml'
+      - 'tools/mn_sig_local_links_r3.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mn-sig-local-links-r3
+  cancel-in-progress: false
+jobs:
+  local-connectors:
+    if: github.repository == 'r-sousa/mobilidade-public-sources' && github.ref == 'refs/heads/mn-sig-origin-road-audit-20261228'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      MN_PRIVATE_SINK_TOKEN: ${{ secrets.MN_PRIVATE_SINK_TOKEN }}
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install source and graph software
+        run: |
+          python -m pip install 'numpy<2.3' pandas scipy 'shapely>=2.1' pyproj geopandas rasterio osmium
+          python -m py_compile tools/mn_sig_local_links_r3.py
+      - name: Validate targeted OSM local paths and preserve private candidates
+        run: python -u tools/mn_sig_local_links_r3.py
