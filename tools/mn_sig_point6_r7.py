@@ -59,7 +59,7 @@ def frames(z,m,pat,cols=None):
  paths=[x['path'] for x in m['file_manifest'] if re.fullmatch(pat,x['path'])]
  assert len(paths)==8,(pat,len(paths))
  return pd.concat([pd.read_csv(io.BytesIO(r5.member(z,m,p)),compression='gzip',dtype={x:str for x in IDCOLS},usecols=cols) for p in paths],ignore_index=True).sort_values('bgri2021').reset_index(drop=True)
-def assets():
+def load_assets():
  assert call('GET','')['private'] is True
  fp=r5.asset(r5.R4TAG,'R4_full_case_QA.json',R4SHA)
  g5=r5.asset('mn-sig-stabilization-r5-52299390704','R5_stabilization_gate.json',R5SHA)
@@ -68,6 +68,7 @@ def assets():
  assert gate6['R4_full_sha256']==R4SHA and gate6['R5_gate_sha256']==R5SHA and gate6['R5_control_gate_passed'] and gate6['miranda']['qualified_all_33']
  assert gate6['residual_units']==27 and gate6['residual_residents']==72 and gate6['admitted_candidate_units']==8
  assert gate['manifest_pin']==PIN and gate['no_control_regression'] and len(gate['control_QA'])==33
+ log('R4/R5/R6 verified; loading frozen input products')
  q,digest=r3.release_asset(r3.R2TAG,'MN-SIG-ORIGIN-ROAD-AUDIT.zip');assert digest==full['R2_asset_digest']
  with zipfile.ZipFile(q) as z:
   orig=pd.read_csv(io.BytesIO(z.read('COS_origins_all_bgri.csv.gz')),compression='gzip',dtype={'bgri2021':str,'municipality_code':str}).sort_values('bgri2021').reset_index(drop=True)
@@ -92,6 +93,7 @@ def assets():
  assert (d.population_0_14+d.population_15_64+d.population_65plus==d.population_2021).all()
  assert np.allclose(d[['easting_3763_m','northing_3763_m']],orig[['origin_x','origin_y']],rtol=0,atol=1e-6)
  for k,col in AGES.items():assert int(d[col].sum())==manifests['CORE']['qa']['native_population_qa']['census_population_totals'][k]
+ log('Frozen facility, census and origin inputs verified')
  return orig,d,full,gate,gate6,manifests,zf,snap,current
 def select(orig,d,full,gate6):
  old=orig[['origin_x','origin_y']].to_numpy(float);new=orig[['COS_x','COS_y']].to_numpy(float).copy()
@@ -113,6 +115,7 @@ def select(orig,d,full,gate6):
  d['prior_easting_3763_m']=old[:,0];d['prior_northing_3763_m']=old[:,1];d['COS_residential_area_m2']=orig.COS_residential_area_m2
  d['origin_displacement_m']=np.linalg.norm(new-old,axis=1)
  d['residual_unqualified']=mask
+ log('Stabilized origin selection and residual population verified')
  return old,new,mask,j
 def prior(zf,m,k,svc,sc,d):
  col=svc.lower()+'_seconds' if k=='CORE' else 'seconds'
@@ -290,7 +293,7 @@ def aggregate(d,ts,ages,kind,oldts=None,detail=None):
  if comp:save(pd.DataFrame(comp),kind.lower()+'/prior_vs_stabilized_thresholds.csv.gz')
  return rollup
 def main():
- orig,d,full,gate,gate6,m,zf,snap,current=assets()
+ orig,d,full,gate,gate6,m,zf,snap,current=load_assets()
  old,new,mask,j=select(orig,d,full,gate6)
  ts,prior_t,metrics,mir=route(d,old,new,mask,j,full,gate6,m,zf,snap)
  for z in zf.values():z.close()
@@ -339,11 +342,11 @@ def main():
  bundles.append(bundle('MN-SIG-R7-territorial-section-products.zip',remaining))
  gh('release','create',TAG,'--repo',REPO,'--target',BRANCH,'--prerelease','--title','MN-SIG R7 point 6 full stabilized recalculation candidate','--notes','Private candidate. Previous registered product versions and editorial references remain intact.')
  gh('release','upload',TAG,*map(str,bundles),'--repo',REPO)
- v=P/'verify';v.mkdir();assets=[]
+ v=P/'verify';v.mkdir();release_assets=[]
  for p in bundles:
   gh('release','download',TAG,'--repo',REPO,'--pattern',p.name,'--dir',str(v));assert sha(v/p.name)==sha(p)
-  assets.append(dict(name=p.name,bytes=p.stat().st_size,sha256=sha(p),readback='PASS'))
- manifest=dict(product_id='MN-SIG-ORIGIN-STABILIZED',version='0.1.0',authority='PRIVATE_ANALYTICAL_LAYER',release_status='CANDIDATE_QA_PASS_PENDING_READBACK_AND_COMPATIBILITY',release_tag=TAG,release_url='https://github.com/'+REPO+'/releases/tag/'+TAG,release_assets=assets,file_manifest=[dict(path=str(p.relative_to(OUT)),bytes=p.stat().st_size,sha256=sha(p)) for p in sorted(files)],qa=qa,public_delivery_authorized=False,site_access='private')
+  release_assets.append(dict(name=p.name,bytes=p.stat().st_size,sha256=sha(p),readback='PASS'))
+ manifest=dict(product_id='MN-SIG-ORIGIN-STABILIZED',version='0.1.0',authority='PRIVATE_ANALYTICAL_LAYER',release_status='CANDIDATE_QA_PASS_PENDING_READBACK_AND_COMPATIBILITY',release_tag=TAG,release_url='https://github.com/'+REPO+'/releases/tag/'+TAG,release_assets=release_assets,file_manifest=[dict(path=str(p.relative_to(OUT)),bytes=p.stat().st_size,sha256=sha(p)) for p in sorted(files)],qa=qa,public_delivery_authorized=False,site_access='private')
  # Keep this new candidate separate from older canonical product branches and references.
  r4.TARGET=TARGET;r4.DEST=ROOT;r4.register({'manifest.json':js(manifest),'qa.json':js(qa),'README.md':(OUT/'README.md').read_bytes()})
  log('Point 6 R7 candidate registered and privately verified; no canonical changes')
